@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken'
+import prisma from '../lib/prisma.js'
 
 const SECRET = process.env.JWT_SECRET
 
@@ -35,11 +36,19 @@ export function exigirLogin(req, res, next) {
     next()
 }
 
+// Confere o papel no banco (e não só no token), para que um admin removido
+// perca o acesso na hora, mesmo com um token ainda válido.
 export function exigirAdmin(req, res, next) {
-    exigirLogin(req, res, () => {
-        if (req.usuario.role !== 'ADMIN') {
-            return res.status(403).json({ error: 'Acesso restrito à administração.' })
+    exigirLogin(req, res, async () => {
+        try {
+            const usuario = await prisma.usuario.findUnique({ where: { id: req.usuario.id } })
+            if (!usuario || usuario.role !== 'ADMIN') {
+                return res.status(403).json({ error: 'Acesso restrito à administração.' })
+            }
+            req.usuario.role = 'ADMIN'
+            next()
+        } catch (error) {
+            next(error)
         }
-        next()
     })
 }

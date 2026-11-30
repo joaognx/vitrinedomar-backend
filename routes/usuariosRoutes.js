@@ -1,0 +1,43 @@
+import express from 'express'
+import prisma from '../lib/prisma.js'
+import { exigirAdmin } from '../middleware/auth.js'
+import { idValido } from '../lib/util.js'
+
+const router = express.Router()
+router.use(exigirAdmin)
+
+const publico = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, creationAt: u.creationAt })
+
+router.get('/admins', async (req, res) => {
+    const admins = await prisma.usuario.findMany({ where: { role: 'ADMIN' }, orderBy: { creationAt: 'asc' } })
+    res.json(admins.map(publico))
+})
+
+// Promove a admin uma conta que já existe (a pessoa se cadastra no site antes).
+router.post('/admins', async (req, res) => {
+    const email = String(req.body.email ?? '').trim().toLowerCase()
+    if (!email) return res.status(400).json({ error: 'Informe o e-mail da conta.' })
+    const usuario = await prisma.usuario.findUnique({ where: { email } })
+    if (!usuario) {
+        return res.status(404).json({ error: 'Não existe conta com esse e-mail. Peça para a pessoa criar uma conta no site primeiro.' })
+    }
+    if (usuario.emailVerificado === false) {
+        return res.status(400).json({ error: 'Essa pessoa ainda não confirmou o e-mail. Peça para ela concluir o cadastro.' })
+    }
+    if (usuario.role === 'ADMIN') return res.status(409).json({ error: 'Essa conta já é admin.' })
+    const atualizado = await prisma.usuario.update({ where: { id: usuario.id }, data: { role: 'ADMIN' } })
+    res.status(201).json(publico(atualizado))
+})
+
+router.delete('/admins/:id', async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Conta não encontrada.' })
+    if (req.params.id === req.usuario.id) {
+        return res.status(400).json({ error: 'Você não pode remover o seu próprio acesso de admin.' })
+    }
+    const usuario = await prisma.usuario.findUnique({ where: { id: req.params.id } })
+    if (!usuario || usuario.role !== 'ADMIN') return res.status(404).json({ error: 'Admin não encontrado.' })
+    const atualizado = await prisma.usuario.update({ where: { id: usuario.id }, data: { role: 'CLIENTE' } })
+    res.json(publico(atualizado))
+})
+
+export default router
