@@ -66,6 +66,14 @@ model Usuario {
   phone        String?
   passwordHash String
   role         Papel    @default(CLIENTE)
+  // null = conta criada antes da verificação por e-mail (tratada como verificada)
+  emailVerificado  Boolean?
+  // Código de 6 dígitos (guardado só como hash) para confirmar e-mail ou trocar senha
+  codigoHash       String?
+  codigoFinalidade String?
+  codigoExpira     DateTime?
+  codigoTentativas Int?
+  codigoEnviadoEm  DateTime?
   pedidos      Pedido[]
   creationAt   DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -109,4 +117,27 @@ model Pedido {
   mpPaymentId    String?
   creationAt     DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
+}
+
+enum TipoLink {
+  NENHUM
+  PRODUTO
+  CATEGORIA
+  EXTERNO
+}
+
+// Slides do carrossel da página inicial
+model Slide {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  image       String
+  // Imagem opcional para celular (formato mais quadrado)
+  imageMobile String?
+  titulo      String?
+  tipoLink    TipoLink @default(NENHUM)
+  // slug do produto/categoria, ou URL completa quando EXTERNO
+  alvo        String?
+  ordem       Int      @default(0)
+  ativo       Boolean  @default(true)
+  creationAt  DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

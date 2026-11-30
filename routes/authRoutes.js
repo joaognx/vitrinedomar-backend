@@ -3,52 +3,181 @@ import bcrypt from 'bcryptjs'
 import rateLimit from 'express-rate-limit'
 import prisma from '../lib/prisma.js'
 import { gerarToken, exigirLogin } from '../middleware/auth.js'
+import { validarSenha } from '../lib/senha.js'
+import { emailAtivo } from '../lib/email.js'
+import { gerarEEnviarCodigo, conferirCodigo, LIMPAR_CODIGO } from '../lib/codigo.js'
 
 const router = express.Router()
 
-// Evita tentativas de senha em massa.
+// Evita tentativas de senha/código em massa.
 const limitador = rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 20,
+    limit: 30,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' },
 })
+router.use(limitador)
 
 function usuarioPublico(u) {
     return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role }
 }
 
-const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)
+const sessao = (u) => ({ token: gerarToken(u), usuario: usuarioPublico(u) })
+const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 120
+const lerEmail = (body) => String(body?.email ?? '').trim().toLowerCase()
 
-router.post('/cadastro', limitador, async (req, res) => {
-    const name = String(req.body.name ?? '').trim()
-    const email = String(req.body.email ?? '').trim().toLowerCase()
-    const phone = String(req.body.phone ?? '').trim() || null
+// Envia o código sem estourar erro se já houver um recente (o cliente pode usar o anterior).
+async function enviarSePossivel(usuario, finalidade) {
+    try {
+        await gerarEEnviarCodigo(usuario, finalidade)
+    } catch (error) {
+        if (error.status !== 429) throw error
+    }
+}
+
+router.get('/config', (req, res) => {
+    res.json({ verificacaoEmail: emailAtivo() })
+})
+
+router.post('/cadastro', async (req, res) => {
+    const name = String(req.body.name ?? '').trim().slice(0, 120)
+    const email = lerEmail(req.body)
+    const phone = String(req.body.phone ?? '').trim().slice(0, 30) || null
     const password = String(req.body.password ?? '')
 
     if (!name) return res.status(400).json({ error: 'Informe seu nome.' })
     if (!emailValido(email)) return res.status(400).json({ error: 'E-mail inválido.' })
-    if (password.length < 6) return res.status(400).json({ error: 'A senha deve ter pelo menos 6 caracteres.' })
+    const erroSenha = validarSenha(password, { email, nome: name })
+    if (erroSenha) return res.status(400).json({ error: erroSenha })
 
+    const passwordHash = await bcrypt.hash(password, 10)
     const existente = await prisma.usuario.findUnique({ where: { email } })
-    if (existente) return res.status(409).json({ error: 'Já existe uma conta com esse e-mail.' })
 
-    const usuario = await prisma.usuario.create({
-        data: { name, email, phone, passwordHash: await bcrypt.hash(password, 10) },
-    })
-    res.status(201).json({ token: gerarToken(usuario), usuario: usuarioPublico(usuario) })
+    if (existente && existente.emailVerificado !== false) {
+        return res.status(409).json({ error: 'Já existe uma conta com esse e-mail. Tente entrar ou recuperar a senha.' })
+    }
+
+    // Sem e-mail configurado, o cadastro funciona direto (sem código).
+    if (!emailAtivo()) {
+        const usuario = existente
+            ? await prisma.usuario.update({ where: { id: existente.id }, data: { name, phone, passwordHash, emailVerificado: true } })
+            : await prisma.usuario.create({ data: { name, email, phone, passwordHash, emailVerificado: true } })
+        return res.status(201).json(sessao(usuario))
+    }
+
+    // Cadastro ainda não confirmado com o mesmo e-mail: atualiza os dados e reenvia o código.
+    const usuario = existente
+        ? await prisma.usuario.update({ where: { id: existente.id }, data: { name, phone, passwordHash } })
+        : await prisma.usuario.create({ data: { name, email, phone, passwordHash, emailVerificado: false } })
+
+    try {
+        await enviarSePossivel(usuario, 'VERIFICAR')
+    } catch (error) {
+        console.error('Erro ao enviar e-mail:', error.message)
+        if (!existente) await prisma.usuario.delete({ where: { id: usuario.id } })
+        return res.status(502).json({ error: 'Não foi possível enviar o código para esse e-mail. Confira o endereço e tente novamente.' })
+    }
+    res.status(201).json({ verificacaoPendente: true, email })
 })
 
-router.post('/login', limitador, async (req, res) => {
-    const email = String(req.body.email ?? '').trim().toLowerCase()
+router.post('/verificar', async (req, res) => {
+    const email = lerEmail(req.body)
+    const usuario = await prisma.usuario.findUnique({ where: { email } })
+    if (!usuario || usuario.emailVerificado !== false) {
+        return res.status(400).json({ error: 'Não há cadastro aguardando confirmação para esse e-mail.' })
+    }
+    const erro = await conferirCodigo(usuario, req.body.codigo, 'VERIFICAR')
+    if (erro) return res.status(400).json({ error: erro })
+
+    const verificado = await prisma.usuario.update({
+        where: { id: usuario.id },
+        data: { emailVerificado: true, ...LIMPAR_CODIGO },
+    })
+    res.json(sessao(verificado))
+})
+
+router.post('/reenviar-codigo', async (req, res) => {
+    const email = lerEmail(req.body)
+    const usuario = await prisma.usuario.findUnique({ where: { email } })
+    if (usuario && usuario.emailVerificado === false && emailAtivo()) {
+        try {
+            await gerarEEnviarCodigo(usuario, 'VERIFICAR')
+        } catch (error) {
+            if (error.status === 429) return res.status(429).json({ error: error.message })
+            console.error('Erro ao enviar e-mail:', error.message)
+            return res.status(502).json({ error: 'Não foi possível enviar o código agora.' })
+        }
+    }
+    res.json({ ok: true })
+})
+
+router.post('/login', async (req, res) => {
+    const email = lerEmail(req.body)
     const password = String(req.body.password ?? '')
     const usuario = await prisma.usuario.findUnique({ where: { email } })
 
     if (!usuario || !(await bcrypt.compare(password, usuario.passwordHash))) {
         return res.status(401).json({ error: 'E-mail ou senha incorretos.' })
     }
-    res.json({ token: gerarToken(usuario), usuario: usuarioPublico(usuario) })
+
+    if (usuario.emailVerificado === false) {
+        if (!emailAtivo()) {
+            const liberado = await prisma.usuario.update({ where: { id: usuario.id }, data: { emailVerificado: true } })
+            return res.json(sessao(liberado))
+        }
+        try {
+            await enviarSePossivel(usuario, 'VERIFICAR')
+        } catch (error) {
+            console.error('Erro ao enviar e-mail:', error.message)
+        }
+        return res.status(403).json({
+            error: 'Confirme seu e-mail para entrar. Enviamos um código para você.',
+            verificacaoPendente: true,
+            email,
+        })
+    }
+    res.json(sessao(usuario))
+})
+
+// Esqueci minha senha: envia um código para o e-mail.
+router.post('/esqueci-senha', async (req, res) => {
+    if (!emailAtivo()) {
+        return res.status(503).json({ error: 'Recuperação de senha indisponível no momento. Fale com a loja pelo WhatsApp.' })
+    }
+    const email = lerEmail(req.body)
+    const usuario = await prisma.usuario.findUnique({ where: { email } })
+    // Responde igual mesmo se o e-mail não existir, para não revelar quem tem conta.
+    if (usuario) {
+        try {
+            await gerarEEnviarCodigo(usuario, 'REDEFINIR')
+        } catch (error) {
+            if (error.status === 429) return res.status(429).json({ error: error.message })
+            console.error('Erro ao enviar e-mail:', error.message)
+            return res.status(502).json({ error: 'Não foi possível enviar o código agora.' })
+        }
+    }
+    res.json({ ok: true })
+})
+
+router.post('/redefinir-senha', async (req, res) => {
+    const email = lerEmail(req.body)
+    const password = String(req.body.password ?? '')
+    const usuario = await prisma.usuario.findUnique({ where: { email } })
+    if (!usuario) return res.status(400).json({ error: 'Código incorreto.' })
+
+    const erroSenha = validarSenha(password, { email, nome: usuario.name })
+    if (erroSenha) return res.status(400).json({ error: erroSenha })
+
+    const erro = await conferirCodigo(usuario, req.body.codigo, 'REDEFINIR')
+    if (erro) return res.status(400).json({ error: erro })
+
+    const atualizado = await prisma.usuario.update({
+        where: { id: usuario.id },
+        // Quem recebeu o código provou que é dono do e-mail.
+        data: { passwordHash: await bcrypt.hash(password, 10), emailVerificado: true, ...LIMPAR_CODIGO },
+    })
+    res.json(sessao(atualizado))
 })
 
 router.get('/eu', exigirLogin, async (req, res) => {
@@ -58,21 +187,21 @@ router.get('/eu', exigirLogin, async (req, res) => {
 })
 
 router.put('/eu', exigirLogin, async (req, res) => {
+    const atual = await prisma.usuario.findUnique({ where: { id: req.usuario.id } })
+    if (!atual) return res.status(401).json({ error: 'Sessão expirada.' })
     const data = {}
     if (req.body.name !== undefined) {
-        const name = String(req.body.name).trim()
+        const name = String(req.body.name).trim().slice(0, 120)
         if (!name) return res.status(400).json({ error: 'Informe seu nome.' })
         data.name = name
     }
-    if (req.body.phone !== undefined) data.phone = String(req.body.phone).trim() || null
+    if (req.body.phone !== undefined) data.phone = String(req.body.phone).trim().slice(0, 30) || null
     if (req.body.password) {
-        if (String(req.body.password).length < 6) {
-            return res.status(400).json({ error: 'A senha deve ter pelo menos 6 caracteres.' })
-        }
-        const atual = await prisma.usuario.findUnique({ where: { id: req.usuario.id } })
         if (!(await bcrypt.compare(String(req.body.senhaAtual ?? ''), atual.passwordHash))) {
             return res.status(400).json({ error: 'Senha atual incorreta.' })
         }
+        const erroSenha = validarSenha(req.body.password, { email: atual.email, nome: data.name ?? atual.name })
+        if (erroSenha) return res.status(400).json({ error: erroSenha })
         data.passwordHash = await bcrypt.hash(String(req.body.password), 10)
     }
     const usuario = await prisma.usuario.update({ where: { id: req.usuario.id }, data })

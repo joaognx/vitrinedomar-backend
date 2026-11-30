@@ -6,6 +6,8 @@ import produtosRoutes from './routes/produtosRoutes.js'
 import authRoutes from './routes/authRoutes.js'
 import pedidosRoutes from './routes/pedidosRoutes.js'
 import pagamentosRoutes from './routes/pagamentosRoutes.js'
+import usuariosRoutes from './routes/usuariosRoutes.js'
+import slidesRoutes from './routes/slidesRoutes.js'
 
 const app = express()
 app.set('trust proxy', 1) // necessário no Render para o limitador de tentativas ler o IP real
@@ -19,6 +21,8 @@ app.use('/categorias', categoriaRoutes)
 app.use('/produtos', produtosRoutes)
 app.use('/pedidos', pedidosRoutes)
 app.use('/pagamentos', pagamentosRoutes)
+app.use('/usuarios', usuariosRoutes)
+app.use('/slides', slidesRoutes)
 
 app.use((req, res) => res.status(404).json({ error: 'Rota não encontrada.' }))
 

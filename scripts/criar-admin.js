@@ -14,8 +14,8 @@ if (!email || !senha || senha.length < 8) {
 const passwordHash = await bcrypt.hash(senha, 10)
 const usuario = await prisma.usuario.upsert({
     where: { email: email.toLowerCase() },
-    update: { role: 'ADMIN', passwordHash },
-    create: { email: email.toLowerCase(), name: nome, passwordHash, role: 'ADMIN' },
+    update: { role: 'ADMIN', passwordHash, emailVerificado: true },
+    create: { email: email.toLowerCase(), name: nome, passwordHash, role: 'ADMIN', emailVerificado: true },
 })
 console.log(`Admin pronto: ${usuario.email}`)
 await prisma.$disconnect()
