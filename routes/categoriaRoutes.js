@@ -1,73 +1,74 @@
 import express from 'express'
-import { PrismaClient } from '@prisma/client'
+import prisma from '../lib/prisma.js'
+import { exigirAdmin } from '../middleware/auth.js'
+import { gerarSlug, idValido } from '../lib/util.js'
 
 const router = express.Router()
-const prisma = new PrismaClient()
 
 router.get('/', async (req, res) => {
-    try {
-       const { limit } = req.query;
+    const n = Number(req.query.limit)
+    const categorias = await prisma.categoria.findMany({
+        take: Number.isInteger(n) && n > 0 ? n : undefined,
+        orderBy: { creationAt: 'asc' },
+    })
+    res.json(categorias)
+})
 
-        const categorias = await prisma.categoria.findMany({
-            take: limit ? Number(limit) : undefined, 
-        });
-        res.status(200).json(categorias)
+router.get('/:slug', async (req, res) => {
+    const categoria = await prisma.categoria.findUnique({ where: { slug: req.params.slug } })
+    if (!categoria) return res.status(404).json({ error: 'Categoria não encontrada.' })
+    res.json(categoria)
+})
+
+function lerDados(body) {
+    const name = String(body.name ?? '').trim()
+    const image = String(body.image ?? '').trim()
+    const erros = []
+    if (!name) erros.push('Informe o nome da categoria.')
+    if (!image) erros.push('Informe a imagem da categoria.')
+    return { dados: { name, image, slug: gerarSlug(name) }, erros }
+}
+
+function tratarErro(error, res, acao) {
+    if (error.code === 'P2002') return res.status(409).json({ error: 'Já existe uma categoria com esse nome.' })
+    if (error.code === 'P2025') return res.status(404).json({ error: 'Categoria não encontrada.' })
+    if (error.code === 'P2014') return res.status(409).json({ error: 'Essa categoria ainda tem produtos. Mova ou exclua os produtos antes.' })
+    console.error(error)
+    res.status(400).json({ error: `Erro ao ${acao} categoria.` })
+}
+
+router.post('/', exigirAdmin, async (req, res) => {
+    const { dados, erros } = lerDados(req.body)
+    if (erros.length) return res.status(400).json({ error: erros.join(' ') })
+    try {
+        res.status(201).json(await prisma.categoria.create({ data: dados }))
     } catch (error) {
-        res.status(500).json({ error: "Erro ao buscar categorias" })
+        tratarErro(error, res, 'criar')
     }
 })
 
-
-router.post('/', async (req, res) => {
+router.put('/:id', exigirAdmin, async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Categoria não encontrada.' })
+    const { dados, erros } = lerDados(req.body)
+    if (erros.length) return res.status(400).json({ error: erros.join(' ') })
     try {
-        const { name, image } = req.body;
-        const novaCategoria = await prisma.categoria.create({
-            data: {
-                name: name,
-                image: image,
-                slug: name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, '-')
-            }
-        });
-        res.status(201).json(novaCategoria);
+        res.json(await prisma.categoria.update({ where: { id: req.params.id }, data: dados }))
     } catch (error) {
-        console.error(error);
-        res.status(400).json({ error: "Erro ao criar categoria." });
+        tratarErro(error, res, 'atualizar')
     }
 })
 
-
-router.put('/:id', async (req, res) => {
+router.delete('/:id', exigirAdmin, async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Categoria não encontrada.' })
+    const qtd = await prisma.produto.count({ where: { categoryId: req.params.id } })
+    if (qtd > 0) {
+        return res.status(409).json({ error: `Essa categoria tem ${qtd} produto(s). Mova ou exclua os produtos antes.` })
+    }
     try {
-        const { id } = req.params
-        const { name, image } = req.body
-        const categoriaAtualizada = await prisma.categoria.update({
-            where: { id },
-            data: {
-                name: name,
-                image: image,
-                slug: name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, '-')
-            }
-        })
-        res.status(200).json(categoriaAtualizada)
+        res.json(await prisma.categoria.delete({ where: { id: req.params.id } }))
     } catch (error) {
-        console.error(error);
-        res.status(400).json({ error: "Erro ao atualizar categoria." });
+        tratarErro(error, res, 'excluir')
     }
 })
-
-
-router.delete('/:id', async (req, res) => {
-    try {
-        const { id } = req.params
-        const categoriaDeletada = await prisma.categoria.delete({
-            where: { id }
-        })
-        res.status(200).json(categoriaDeletada)
-    } catch (error) {
-        console.error(error);
-        res.status(400).json({ error: "Erro ao excluir categoria" });
-    }
-})
-
 
 export default router

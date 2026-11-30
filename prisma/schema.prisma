@@ -1,11 +1,5 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
   previewFeatures = ["fullTextIndex"]
 }
 
@@ -14,26 +8,105 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum Papel {
+  CLIENTE
+  ADMIN
+}
+
+enum MetodoPagamento {
+  WHATSAPP
+  MERCADO_PAGO
+}
+
+enum StatusPedido {
+  AGUARDANDO_PAGAMENTO
+  PAGO
+  EM_PREPARO
+  ENVIADO
+  ENTREGUE
+  CANCELADO
+}
+
+enum TipoEntrega {
+  RETIRADA
+  ENTREGA
+}
 
 model Categoria {
-  id         String   @id @default(auto()) @map("_id") @db.ObjectId
-  name       String   @unique
-  slug       String   @unique
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  name       String    @unique
+  slug       String    @unique
   image      String
-  produtos  Produto[]
-  creationAt DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  produtos   Produto[]
+  creationAt DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }
 
 model Produto {
-  id         String   @id @default(auto()) @map("_id") @db.ObjectId
-  title      String 
-  slug       String   @unique
-  price      Float
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  title       String
+  slug        String    @unique
+  price       Float
   description String
   categoryId  String    @db.ObjectId
   category    Categoria @relation(fields: [categoryId], references: [id])
+  // Foto principal (mantida por compatibilidade). Sempre igual a images[0].
+  image       String
+  images      String[]
+  // Tamanhos disponíveis, ex.: ["P", "M", "G"]. Vazio = tamanho único.
+  sizes       String[]
+  creationAt  DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model Usuario {
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  role         Papel    @default(CLIENTE)
+  pedidos      Pedido[]
+  creationAt   DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+type ItemPedido {
+  produtoId  String  @db.ObjectId
+  title      String
+  slug       String
   image      String
-  creationAt DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  price      Float
+  size       String?
+  quantidade Int
+}
+
+type Endereco {
+  cep         String
+  rua         String
+  numero      String
+  complemento String?
+  bairro      String
+  cidade      String
+  uf          String
+}
+
+model Pedido {
+  id             String          @id @default(auto()) @map("_id") @db.ObjectId
+  usuarioId      String?         @db.ObjectId
+  usuario        Usuario?        @relation(fields: [usuarioId], references: [id])
+  nome           String
+  telefone       String
+  email          String?
+  entrega        TipoEntrega
+  endereco       Endereco?
+  observacao     String?
+  itens          ItemPedido[]
+  total          Float
+  metodo         MetodoPagamento
+  status         StatusPedido    @default(AGUARDANDO_PAGAMENTO)
+  mpPreferenceId String?
+  mpPaymentId    String?
+  creationAt     DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 }
