@@ -16,8 +16,8 @@ API REST da loja Vitrine do Mar, feita com Express 5, Prisma e MongoDB.
    | `FRONTEND_URL` | Endereço do site (retorno do Mercado Pago) |
    | `BACKEND_URL` | Endereço desta API (webhook do Mercado Pago) |
    | `MP_ACCESS_TOKEN` | Access Token do Mercado Pago. Vazio = só pedidos pelo WhatsApp |
-   | `EMAIL_USER` | Gmail da loja que envia os códigos de confirmação e de troca de senha |
-   | `EMAIL_APP_PASSWORD` | "Senha de app" de 16 letras desse Gmail (veja abaixo). Vazio = cadastro sem código |
+   | `EMAIL_USER` | E-mail que envia os códigos (ex.: o Gmail da loja), verificado no Brevo |
+   | `BREVO_API_KEY` | Chave de API do Brevo (veja abaixo). Vazio = cadastro sem código |
 3. Crie os índices novos no banco (e-mail único dos usuários etc.):
    ```bash
    npm run db:push
@@ -36,16 +36,21 @@ API REST da loja Vitrine do Mar, feita com Express 5, Prisma e MongoDB.
 - Cadastre as variáveis do `.env` em *Environment*.
 - Depois do primeiro deploy, rode `npm run db:push` e `npm run criar-admin` uma vez (no Shell do Render ou na sua máquina, apontando para o mesmo `DATABASE_URL`).
 
-## Código de confirmação por e-mail (Gmail)
-Com `EMAIL_USER` e `EMAIL_APP_PASSWORD` configurados:
+## Código de confirmação por e-mail (Brevo)
+Com `EMAIL_USER` e `BREVO_API_KEY` configurados:
 - O **cadastro** só é concluído depois que a pessoa digita o código de 6 dígitos enviado para o e-mail dela.
 - **Esqueci minha senha** passa a funcionar (código por e-mail).
 - Contas criadas antes desta mudança continuam entrando normalmente.
 
-Para gerar a senha de app:
-1. Na conta Google da loja, ative a **Verificação em duas etapas** (myaccount.google.com → Segurança).
-2. Acesse myaccount.google.com/apppasswords, crie uma senha com o nome "Vitrine do Mar" e copie as 16 letras.
-3. No Render, preencha `EMAIL_USER` com o Gmail e `EMAIL_APP_PASSWORD` com essas 16 letras.
+> **Por que Brevo e não o Gmail direto?** O plano gratuito do Render bloqueia o envio por SMTP (portas 25, 465 e 587).
+> O Brevo envia pela web (HTTPS), que não é bloqueado. Plano gratuito: 300 e-mails por dia.
+> O envio por SMTP do Gmail (`EMAIL_APP_PASSWORD`) continua disponível para quem usa um plano pago.
+
+Para configurar o Brevo:
+1. Crie uma conta gratuita em brevo.com.
+2. Em **Remetentes, domínios e IPs dedicados → Remetentes**, adicione o Gmail da loja e confirme pelo e-mail que o Brevo enviar.
+3. Em **SMTP e API → Chaves de API**, gere uma chave e copie.
+4. No Render, preencha `EMAIL_USER` com o Gmail e `BREVO_API_KEY` com a chave. Apague `EMAIL_APP_PASSWORD`, se existir.
 
 Regras de senha: mínimo de 8 caracteres, com letras e números; senhas muito comuns (como `12345678` ou `senha123`) e senhas que contêm o nome ou o e-mail são recusadas.
 
