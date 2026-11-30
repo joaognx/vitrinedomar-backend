@@ -21,3 +21,5 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+# Prisma Client gerado
+prisma/client/
