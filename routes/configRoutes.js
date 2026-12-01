@@ -1,7 +1,8 @@
 import express from 'express'
 import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
-import { lerConfig, CAMPOS_CONFIG, CAMPOS_PRIVADOS } from '../lib/config.js'
+import { lerConfig, CAMPOS_CONFIG, CAMPOS_PRIVADOS, CAMPOS_IMAGEM } from '../lib/config.js'
+import { corValida, problemaDeCores } from '../lib/cores.js'
 import { emailAtivo } from '../lib/email.js'
 import { recursosPagamento } from '../lib/pagamentos.js'
 import { normalizarChave, gerarPixCopiaECola, TIPOS_CHAVE, textoPix } from '../lib/pix.js'
@@ -51,7 +52,25 @@ router.put('/', exigirAdmin, async (req, res) => {
     const data = {}
     for (const campo of CAMPOS_CONFIG) {
         if (req.body[campo] === undefined) continue
-        data[campo] = String(req.body[campo] ?? '').trim().slice(0, 300)
+        data[campo] = String(req.body[campo] ?? '').trim().slice(0, CAMPOS_IMAGEM.includes(campo) ? 1000 : 300)
+    }
+
+    // ---- Aparência ----
+    for (const campo of ['corPrincipal', 'corDestaque']) {
+        if (data[campo] === undefined) continue
+        if (!corValida(data[campo])) return res.status(400).json({ error: 'Cor inválida.' })
+        data[campo] = data[campo].toLowerCase()
+    }
+    if (data.corPrincipal !== undefined || data.corDestaque !== undefined) {
+        const atual = await lerConfig()
+        const problema = problemaDeCores(data.corPrincipal ?? atual.corPrincipal, data.corDestaque ?? atual.corDestaque)
+        if (problema) return res.status(400).json({ error: problema })
+    }
+    for (const campo of CAMPOS_IMAGEM) {
+        // Só fotos enviadas pelo painel ou endereços https (nada de javascript:, data: etc.)
+        if (data[campo] && !/^https:\/\/[^\s"'<>]+$/i.test(data[campo]) && !/^(https?:\/\/[^/]+)?\/imagens\/[a-f0-9]{24}$/i.test(data[campo])) {
+            return res.status(400).json({ error: 'Imagem inválida. Envie a foto pelo botão do painel.' })
+        }
     }
     if (data.whatsapp !== undefined) {
         let d = data.whatsapp.replace(/\D/g, '')
