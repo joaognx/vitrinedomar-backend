@@ -2,6 +2,7 @@ import express from 'express'
 import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
 import { idValido } from '../lib/util.js'
+import { registrar } from '../lib/log.js'
 
 const router = express.Router()
 router.use(exigirAdmin)
@@ -62,6 +63,7 @@ router.post('/admins', async (req, res) => {
     }
     if (usuario.role === 'ADMIN') return res.status(409).json({ error: 'Essa conta já é admin.' })
     const atualizado = await prisma.usuario.update({ where: { id: usuario.id }, data: { role: 'ADMIN' } })
+    registrar('admin_adicionado', { alvo: usuario.id }, req)
     res.status(201).json(publico(atualizado))
 })
 
@@ -72,7 +74,8 @@ router.delete('/admins/:id', async (req, res) => {
     }
     const usuario = await prisma.usuario.findUnique({ where: { id: req.params.id } })
     if (!usuario || usuario.role !== 'ADMIN') return res.status(404).json({ error: 'Admin não encontrado.' })
-    const atualizado = await prisma.usuario.update({ where: { id: usuario.id }, data: { role: 'CLIENTE' } })
+    const atualizado = await prisma.usuario.update({ where: { id: usuario.id }, data: { role: 'CLIENTE', sessaoVersao: (usuario.sessaoVersao ?? 0) + 1 } })
+    registrar('admin_removido', { alvo: usuario.id }, req)
     res.json(publico(atualizado))
 })
 

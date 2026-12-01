@@ -126,7 +126,10 @@ router.get('/resumo', async (req, res) => {
 // ---- Exportação em CSV (abre no Excel em português) ----
 const num = (v) => (v == null ? '' : String(Number(v).toFixed(2)).replace('.', ','))
 const celula = (v) => {
-    const t = String(v ?? '')
+    let t = String(v ?? '')
+    // Texto que começa com = + - @ seria lido como fórmula pelo Excel (risco de golpe): vira texto puro.
+    // Números negativos (ex.: -2 na saída de estoque) continuam números.
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t) && !/^-\d+(,\d+)?$/.test(t)) t = `'${t}`
     return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
 }
 const dataHora = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })

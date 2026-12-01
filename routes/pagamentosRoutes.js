@@ -5,6 +5,7 @@ import { idValido, codigoPedido } from '../lib/util.js'
 import { mudarStatus } from '../lib/pedidos.js'
 import { lerConfig } from '../lib/config.js'
 import { consultarPagamentoInfinitePay, centavos } from '../lib/infinitepay.js'
+import { limiteConsultas } from '../lib/protecoes.js'
 
 const router = express.Router()
 
@@ -44,7 +45,7 @@ router.post('/webhook', async (req, res) => {
 })
 
 // Chamado pela página de retorno do site, para não depender só do webhook.
-router.get('/confirmar', async (req, res) => {
+router.get('/confirmar', limiteConsultas, async (req, res) => {
     const paymentId = req.query.payment_id
     if (!mercadoPagoAtivo() || !paymentId || !/^\d+$/.test(String(paymentId))) {
         return res.status(400).json({ error: 'Pagamento inválido.' })
@@ -82,7 +83,7 @@ async function confirmarInfinitePay({ orderNsu, transactionNsu, slug }) {
 }
 
 // Página de retorno do site: /pedido/retorno?provedor=infinitepay&order_nsu=…&transaction_nsu=…&slug=…
-router.get('/infinitepay/confirmar', async (req, res) => {
+router.get('/infinitepay/confirmar', limiteConsultas, async (req, res) => {
     try {
         const r = await confirmarInfinitePay({
             orderNsu: String(req.query.order_nsu || ''), transactionNsu: String(req.query.transaction_nsu || ''), slug: String(req.query.slug || ''),

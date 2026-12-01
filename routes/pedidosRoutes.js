@@ -12,9 +12,12 @@ import { sincronizarPagamento } from './pagamentosRoutes.js'
 import { baixarPedido, devolverPedido, chaveTamanho } from '../lib/estoque.js'
 import { formatarPedido, mudarStatus, cancelarPedidosAbandonados, STATUS_PEDIDO } from '../lib/pedidos.js'
 import { notificarNovoPedido } from '../lib/notificacoes.js'
+import { novoAcesso, acessoConfere, limitePedidos, limiteConsultas } from '../lib/protecoes.js'
+import { registrar } from '../lib/log.js'
 
 const router = express.Router()
 
+const MAX_PEDIDOS_ABERTOS = 3
 const METODOS_LOJA = ['DINHEIRO', 'PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO']
 
 function texto(v, max = 200) {
@@ -71,7 +74,7 @@ router.get('/config', (req, res) => {
 // ---- Pedido feito pelo site ----
 const METODOS_SITE = ['WHATSAPP', 'PIX', 'MERCADO_PAGO', 'INFINITEPAY']
 
-router.post('/', autenticacaoOpcional, async (req, res) => {
+router.post('/', limitePedidos, autenticacaoOpcional, async (req, res) => {
     const body = req.body || {}
     const metodo = METODOS_SITE.includes(body.metodo) ? body.metodo : 'WHATSAPP'
     const config = await lerConfig()
@@ -85,6 +88,15 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
 
     if (!nome) return res.status(400).json({ error: 'Informe seu nome.' })
     if (telefone.replace(/\D/g, '').length < 10) return res.status(400).json({ error: 'Informe um telefone com DDD.' })
+    // Cada pedido separa as peças no estoque. Para ninguém "segurar" o estoque com pedidos falsos,
+    // o mesmo telefone pode ter no máximo 3 pedidos aguardando pagamento.
+    const digitos = telefone.replace(/\D/g, '').slice(-11)
+    const emAberto = (await prisma.pedido.findMany({ where: { status: 'AGUARDANDO_PAGAMENTO' } }))
+        .filter((p) => p.origem !== 'LOJA' && String(p.telefone || '').replace(/\D/g, '').slice(-11) === digitos)
+    if (emAberto.length >= MAX_PEDIDOS_ABERTOS) {
+        registrar('pedidos_em_aberto_demais', { telefone: `***${digitos.slice(-4)}` }, req)
+        return res.status(429).json({ error: 'Você já tem pedidos aguardando pagamento. Conclua o pagamento deles ou fale com a loja pelo WhatsApp.' })
+    }
     // Confere se a forma escolhida está ativa nos Dados da loja
     const indisponivel = { error: 'Essa forma de pagamento não está disponível no momento. Escolha outra.' }
     if (metodo === 'PIX' && !recursos.pix) return res.status(400).json(indisponivel)
@@ -118,6 +130,7 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
         data: {
             usuarioId: req.usuario?.id ?? null, origem: 'SITE',
             nome, telefone, email, entrega, endereco, observacao, itens, total, metodo,
+            acesso: novoAcesso(),
         },
     })
 
@@ -178,12 +191,20 @@ router.get('/meus', exigirLogin, async (req, res) => {
     res.json(pedidos.map(formatarPedido))
 })
 
+// Só vê o pedido quem tem o link com o código secreto (?t=…), o dono logado ou um admin.
+function podeVer(p, req) {
+    if (acessoConfere(p, req.query.t)) return true
+    if (req.usuario && (req.usuario.role === 'ADMIN' || (p.usuarioId && p.usuarioId === req.usuario.id))) return true
+    registrar('pedido_sem_acesso', { pedido: p.id }, req)
+    return false
+}
+
 // Dados para a página de pagamento do pedido (QR Code Pix). Sem dados pessoais.
 const ultimaConsultaMP = new Map()
-router.get('/:id/pagamento', async (req, res) => {
+router.get('/:id/pagamento', limiteConsultas, autenticacaoOpcional, async (req, res) => {
     if (!idValido(req.params.id)) return res.status(404).json({ error: 'Pedido não encontrado.' })
     let p = await prisma.pedido.findUnique({ where: { id: req.params.id } })
-    if (!p || p.origem === 'LOJA') return res.status(404).json({ error: 'Pedido não encontrado.' })
+    if (!p || p.origem === 'LOJA' || !podeVer(p, req)) return res.status(404).json({ error: 'Pedido não encontrado.' })
 
     // Pix do Mercado Pago: confere o status direto lá (no máximo a cada 10s), além do webhook
     if (p.status === 'AGUARDANDO_PAGAMENTO' && p.provedor === 'MERCADO_PAGO' && p.mpPaymentId && mercadoPagoAtivo()) {
@@ -204,10 +225,10 @@ router.get('/:id/pagamento', async (req, res) => {
 })
 
 // Resumo público (sem dados pessoais) usado na página de retorno do pagamento.
-router.get('/:id/resumo', async (req, res) => {
+router.get('/:id/resumo', limiteConsultas, autenticacaoOpcional, async (req, res) => {
     if (!idValido(req.params.id)) return res.status(404).json({ error: 'Pedido não encontrado.' })
     const p = await prisma.pedido.findUnique({ where: { id: req.params.id } })
-    if (!p) return res.status(404).json({ error: 'Pedido não encontrado.' })
+    if (!p || !podeVer(p, req)) return res.status(404).json({ error: 'Pedido não encontrado.' })
     res.json({ id: p.id, codigo: codigoPedido(p.id), status: p.status, total: p.total, metodo: p.metodo })
 })
 

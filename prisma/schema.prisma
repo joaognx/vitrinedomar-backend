@@ -72,18 +72,18 @@ model Categoria {
 }
 
 model Produto {
-  id          String    @id @default(auto()) @map("_id") @db.ObjectId
-  title       String
-  slug        String    @unique
-  price       Float
-  description String
-  categoryId  String    @db.ObjectId
-  category    Categoria @relation(fields: [categoryId], references: [id])
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  title         String
+  slug          String        @unique
+  price         Float
+  description   String
+  categoryId    String        @db.ObjectId
+  category      Categoria     @relation(fields: [categoryId], references: [id])
   // Foto principal (mantida por compatibilidade). Sempre igual a images[0].
-  image       String
-  images      String[]
+  image         String
+  images        String[]
   // Tamanhos disponíveis, ex.: ["P", "M", "G"]. Vazio = tamanho único.
-  sizes       String[]
+  sizes         String[]
   // Quantidade por tamanho (size "" = tamanho único). Lista vazia = estoque não controlado.
   estoque       EstoqueItem[]
   // Custo médio de compra (para calcular lucro e valor do estoque)
@@ -94,17 +94,17 @@ model Produto {
   ativo         Boolean?
   // Posição em "Novidades" na página inicial (null = não escolhido)
   novidadeOrdem Int?
-  creationAt  DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  creationAt    DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 }
 
 model Usuario {
-  id           String   @id @default(auto()) @map("_id") @db.ObjectId
-  name         String
-  email        String   @unique
-  phone        String?
-  passwordHash String
-  role         Papel    @default(CLIENTE)
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  name             String
+  email            String    @unique
+  phone            String?
+  passwordHash     String
+  role             Papel     @default(CLIENTE)
   // null = conta criada antes da verificação por e-mail (tratada como verificada)
   emailVerificado  Boolean?
   // Código de 6 dígitos (guardado só como hash) para confirmar e-mail ou trocar senha
@@ -113,9 +113,11 @@ model Usuario {
   codigoExpira     DateTime?
   codigoTentativas Int?
   codigoEnviadoEm  DateTime?
-  pedidos      Pedido[]
-  creationAt   DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  // Muda quando a senha ou o papel mudam: derruba os logins antigos
+  sessaoVersao     Int?
+  pedidos          Pedido[]
+  creationAt       DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 }
 
 type ItemPedido {
@@ -182,6 +184,8 @@ model Pedido {
   // Link de pagamento (Mercado Pago ou InfinitePay) e id da transação
   checkoutUrl    String?
   pagamentoId    String?
+  // Código secreto do pedido: só quem tem o link consegue ver a página de pagamento
+  acesso         String?
   creationAt     DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 }

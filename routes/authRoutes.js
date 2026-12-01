@@ -4,7 +4,9 @@ import rateLimit from 'express-rate-limit'
 import prisma from '../lib/prisma.js'
 import { gerarToken, exigirLogin } from '../middleware/auth.js'
 import { validarSenha } from '../lib/senha.js'
-import { emailAtivo } from '../lib/email.js'
+import { emailAtivo, enviarEmail, moldura } from '../lib/email.js'
+import { registrar } from '../lib/log.js'
+import { contaTravada, registrarFalhaLogin, limparFalhasLogin } from '../lib/protecoes.js'
 import { gerarEEnviarCodigo, conferirCodigo, LIMPAR_CODIGO } from '../lib/codigo.js'
 
 const router = express.Router()
@@ -35,6 +37,17 @@ async function enviarSePossivel(usuario, finalidade) {
     }
 }
 
+async function avisarContaExistente(usuario) {
+    const site = (process.env.FRONTEND_URL || '').replace(/\/$/, '')
+    await enviarEmail(usuario.email, {
+        assunto: 'Você já tem uma conta na Vitrine do Mar',
+        texto: `Alguém tentou criar uma conta com este e-mail, mas você já tem cadastro. Para entrar, use sua senha${site ? ` em ${site}/login` : ''}. Se esqueceu, use "Esqueci minha senha". Se não foi você, pode ignorar este aviso.`,
+        html: moldura(`<p>Alguém tentou criar uma conta com este e-mail, mas <strong>você já tem cadastro</strong> na loja.</p>
+            <p>Para entrar, use sua senha${site ? ` em <a href="${site}/login">${site}/login</a>` : ''}. Se esqueceu, clique em <strong>Esqueci minha senha</strong> na tela de entrada.</p>
+            <p style="color:#666;font-size:14px">Se não foi você, pode ignorar este aviso: nada foi alterado na sua conta.</p>`),
+    })
+}
+
 router.get('/config', (req, res) => {
     res.json({ verificacaoEmail: emailAtivo() })
 })
@@ -54,6 +67,13 @@ router.post('/cadastro', limitador, async (req, res) => {
     const existente = await prisma.usuario.findUnique({ where: { email } })
 
     if (existente && existente.emailVerificado !== false) {
+        // Com e-mail ativo, a resposta é igual à de um cadastro novo (não revela quem tem conta);
+        // o dono do e-mail recebe um aviso explicando o que fazer.
+        if (emailAtivo()) {
+            registrar('cadastro_email_existente', { email }, req)
+            avisarContaExistente(existente).catch((e) => console.error('Erro ao enviar e-mail:', e.message))
+            return res.status(201).json({ verificacaoPendente: true, email })
+        }
         return res.status(409).json({ error: 'Já existe uma conta com esse e-mail. Tente entrar ou recuperar a senha.' })
     }
 
@@ -114,11 +134,18 @@ router.post('/reenviar-codigo', limitador, async (req, res) => {
 router.post('/login', limitador, async (req, res) => {
     const email = lerEmail(req.body)
     const password = String(req.body.password ?? '')
+    if (contaTravada(email)) {
+        registrar('login_bloqueado', { email }, req)
+        return res.status(429).json({ error: 'Muitas tentativas para esta conta. Aguarde 15 minutos ou use "Esqueci minha senha".' })
+    }
     const usuario = await prisma.usuario.findUnique({ where: { email } })
 
     if (!usuario || !(await bcrypt.compare(password, usuario.passwordHash))) {
+        const travou = registrarFalhaLogin(email)
+        registrar(travou ? 'conta_travada' : 'login_falhou', { email }, req)
         return res.status(401).json({ error: 'E-mail ou senha incorretos.' })
     }
+    limparFalhasLogin(email)
 
     if (usuario.emailVerificado === false) {
         if (!emailAtivo()) {
@@ -174,8 +201,15 @@ router.post('/redefinir-senha', limitador, async (req, res) => {
     const atualizado = await prisma.usuario.update({
         where: { id: usuario.id },
         // Quem recebeu o código provou que é dono do e-mail.
-        data: { passwordHash: await bcrypt.hash(password, 10), emailVerificado: true, ...LIMPAR_CODIGO },
+        data: {
+            passwordHash: await bcrypt.hash(password, 10),
+            emailVerificado: true,
+            sessaoVersao: (usuario.sessaoVersao ?? 0) + 1, // derruba logins antigos
+            ...LIMPAR_CODIGO,
+        },
     })
+    limparFalhasLogin(email)
+    registrar('senha_redefinida', { usuario: usuario.id }, req)
     res.json(sessao(atualizado, req))
 })
 
@@ -202,8 +236,14 @@ router.put('/eu', exigirLogin, async (req, res) => {
         const erroSenha = validarSenha(req.body.password, { email: atual.email, nome: data.name ?? atual.name })
         if (erroSenha) return res.status(400).json({ error: erroSenha })
         data.passwordHash = await bcrypt.hash(String(req.body.password), 10)
+        data.sessaoVersao = (atual.sessaoVersao ?? 0) + 1 // sai de todos os outros aparelhos
     }
     const usuario = await prisma.usuario.update({ where: { id: req.usuario.id }, data })
+    if (data.passwordHash) {
+        registrar('senha_alterada', {}, req)
+        // Este aparelho continua conectado com um novo acesso
+        return res.json({ ...usuarioPublico(usuario), token: gerarToken(usuario, { lembrar: req.body.lembrar === true }) })
+    }
     res.json(usuarioPublico(usuario))
 })
 

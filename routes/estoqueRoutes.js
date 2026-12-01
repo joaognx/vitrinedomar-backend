@@ -115,8 +115,21 @@ router.get('/movimentos', async (req, res) => {
 })
 
 // Datas no fuso de Brasília (UTC-3)
+// Data AAAA-MM-DD que existe de verdade (recusa 2026-13-45, 2026-02-30…)
+export function dataValida(d) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d))) return false
+    const t = new Date(`${d}T12:00:00Z`)
+    return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d
+}
+
 export function intervaloDatas(de, ate) {
-    const valida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))
+    const valida = (d) => Boolean(d) && dataValida(d)
+    // Data preenchida mas inválida: avisa em vez de ignorar
+    for (const d of [de, ate]) {
+        if (d !== undefined && d !== null && d !== '' && !valida(d)) {
+            throw Object.assign(new Error('Data inválida. Use o formato dia/mês/ano.'), { status: 400, expose: true })
+        }
+    }
     if (!valida(de) && !valida(ate)) return null
     const filtro = {}
     if (valida(de)) filtro.gte = new Date(`${de}T00:00:00-03:00`)

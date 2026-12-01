@@ -13,7 +13,8 @@ API REST da loja Vitrine do Mar, feita com Express 5, Prisma e MongoDB.
    |---|---|
    | `DATABASE_URL` | Conexão do MongoDB Atlas |
    | `JWT_SECRET` | Segredo dos logins. Gere com `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
-   | `FRONTEND_URL` | Endereço do site (retorno do Mercado Pago) |
+   | `FRONTEND_URL` | Endereço do site, exatamente como aparece no navegador. Só esse site consegue usar a API |
+   | `CORS_ORIGINS` | (Opcional) outros endereços do site, separados por vírgula (ex.: domínio próprio com e sem www) |
    | `BACKEND_URL` | Endereço desta API (webhook do Mercado Pago) |
    | `MP_ACCESS_TOKEN` | Access Token do Mercado Pago. Vazio = só pedidos pelo WhatsApp |
    | `EMAIL_USER` | E-mail que envia os códigos (ex.: o Gmail da loja), verificado no Brevo |
