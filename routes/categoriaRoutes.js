@@ -2,6 +2,9 @@ import express from 'express'
 import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
 import { gerarSlug, idValido } from '../lib/util.js'
+import { ajustarUrl } from '../lib/imagens.js'
+
+export const ajustarCategoria = (c) => (c ? { ...c, image: ajustarUrl(c.image) } : c)
 
 const router = express.Router()
 
@@ -23,7 +26,7 @@ router.get('/', async (req, res) => {
         if (p.ativo === false) continue
         contagem.set(p.categoryId, (contagem.get(p.categoryId) || 0) + 1)
     }
-    let lista = ordenarCategorias(categorias).map(c => ({ ...c, quantidadeProdutos: contagem.get(c.id) || 0 }))
+    let lista = ordenarCategorias(categorias).map(c => ({ ...ajustarCategoria(c), quantidadeProdutos: contagem.get(c.id) || 0 }))
     if (req.query.comProdutos) lista = lista.filter(c => c.quantidadeProdutos > 0)
     const n = Number(req.query.limit)
     if (Number.isInteger(n) && n > 0) lista = lista.slice(0, n)
@@ -34,13 +37,13 @@ router.get('/', async (req, res) => {
 router.put('/ordem', exigirAdmin, async (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.filter(idValido) : []
     await Promise.all(ids.map((id, ordem) => prisma.categoria.update({ where: { id }, data: { ordem } }).catch(() => null)))
-    res.json(ordenarCategorias(await prisma.categoria.findMany()))
+    res.json(ordenarCategorias(await prisma.categoria.findMany()).map(ajustarCategoria))
 })
 
 router.get('/:slug', async (req, res) => {
     const categoria = await prisma.categoria.findUnique({ where: { slug: req.params.slug } })
     if (!categoria) return res.status(404).json({ error: 'Categoria não encontrada.' })
-    res.json(categoria)
+    res.json(ajustarCategoria(categoria))
 })
 
 function lerDados(body) {
@@ -67,7 +70,7 @@ router.post('/', exigirAdmin, async (req, res) => {
     const todas = await prisma.categoria.findMany()
     const ordem = todas.reduce((m, c) => Math.max(m, c.ordem ?? -1), -1) + 1
     try {
-        res.status(201).json(await prisma.categoria.create({ data: { ...dados, ordem } }))
+        res.status(201).json(ajustarCategoria(await prisma.categoria.create({ data: { ...dados, ordem } })))
     } catch (error) {
         tratarErro(error, res, 'criar')
     }
@@ -78,7 +81,7 @@ router.put('/:id', exigirAdmin, async (req, res) => {
     const { dados, erros } = lerDados(req.body)
     if (erros.length) return res.status(400).json({ error: erros.join(' ') })
     try {
-        res.json(await prisma.categoria.update({ where: { id: req.params.id }, data: dados }))
+        res.json(ajustarCategoria(await prisma.categoria.update({ where: { id: req.params.id }, data: dados })))
     } catch (error) {
         tratarErro(error, res, 'atualizar')
     }

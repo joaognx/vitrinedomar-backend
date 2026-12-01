@@ -78,6 +78,24 @@ As páginas **Sobre nós**, **Trocas e devoluções** e **Política de privacida
 
 Formato: linha em branco separa parágrafos; `## ` subtítulo; `- ` lista; `> ` destaque; `**negrito**`; `[texto](https://…)`, `[texto](/priv)` ou `[texto](whatsapp)` para links. Campos automáticos que puxam os dados da loja: `{loja}`, `{identificacao}`, `{endereco}`, `{telefone}`, `{email}`, `{instagram}`. O site nunca interpreta HTML digitado, e links só aceitam páginas do site, `https`, `mailto`, `tel` ou o WhatsApp da loja.
 
+## Pagamentos
+Configurados no painel, em **Dados da loja → Pagamentos**:
+
+| Forma | Como funciona | Confirmação |
+|---|---|---|
+| **Pix na chave da loja** | O site gera o QR Code e o "copia e cola" (BR Code do Banco Central) com o valor e o número do pedido. Sem taxa. | Manual: o cliente envia o comprovante pelo WhatsApp e a loja marca o pedido como **Pago** |
+| **Pix pelo Mercado Pago** | Cobrança Pix do Mercado Pago (vale 24h). Exige `MP_ACCESS_TOKEN`. | Automática (webhook + consulta) |
+| **Cartão pelo Mercado Pago** | Checkout Pro (também aceita Pix e boleto). | Automática |
+| **Cartão pela InfinitePay** | Link de pagamento do Checkout Integrado, usando a **InfiniteTag** cadastrada no painel. Se a conta exigir, coloque `INFINITEPAY_API_KEY` no `.env`. | Automática: a API consulta `payment_check` e só marca como pago se o valor bater |
+| **Combinar pelo WhatsApp** | Sempre disponível. | Manual |
+
+- A chave Pix e a InfiniteTag não aparecem na configuração pública da API.
+- Na venda do balcão, o painel mostra um QR Code Pix com o valor exato da venda.
+- Pagamentos online abandonados são cancelados e devolvem as peças (Mercado Pago: 4 dias; Pix do Mercado Pago e InfinitePay: 2 dias). O Pix pela chave da loja não é cancelado sozinho.
+
+## Fotos e mudança de servidor
+As fotos ficam em `/imagens/<id>` desta API. Se a API mudar de endereço, atualize o `BACKEND_URL`: os endereços de fotos já gravados são reescritos automaticamente para o servidor novo.
+
 ## Mercado Pago
 1. Em [Suas integrações](https://www.mercadopago.com.br/developers/panel/app), crie uma aplicação do tipo *Checkout Pro*.
 2. Copie o **Access Token de produção** (ou o de teste, para testar) para `MP_ACCESS_TOKEN`.
@@ -115,6 +133,12 @@ Formato: linha em branco separa parágrafos; `## ` subtítulo; `- ` lista; `> ` 
 | POST · GET | `/imagens` · `/imagens/:id` | admin / público | Envio e leitura de fotos |
 | GET, DELETE | `/usuarios/clientes[/:id]` | admin | Clientes cadastrados |
 | GET · PUT · DELETE | `/paginas/:slug` | público / admin | Textos das páginas (DELETE restaura o original) |
+| PUT | `/categorias/ordem` | admin | Ordem das categorias (menu e Populares) |
+| GET · PUT | `/produtos/novidades` | público / admin | Novidades da página inicial |
+| GET | `/produtos/disponibilidade?ids=` | público | Preço e estoque atuais (sacola) |
+| GET | `/pedidos/:id/pagamento` | público | QR Code Pix e status do pedido (sem dados pessoais) |
+| GET | `/config/pix?valor=` | admin | Código Pix para venda no balcão |
+| GET · POST | `/pagamentos/infinitepay/confirmar` · `/pagamentos/infinitepay/webhook` | público | Confirmação InfinitePay |
 | GET | `/slides` | público | Slides ativos do carrossel |
 | GET | `/slides/todos` | admin | Todos os slides |
 | POST, PUT, DELETE | `/slides[/:id]` · PUT `/slides/ordem` | admin | Gerenciar e reordenar o carrossel |

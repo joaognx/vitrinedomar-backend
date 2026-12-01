@@ -3,6 +3,8 @@ import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
 import { gerarSlug, idValido, removerAcentos, TAMANHOS_VALIDOS } from '../lib/util.js'
 import { controlaEstoque, movimentar, tamanhosDoEstoque, saldoDe } from '../lib/estoque.js'
+import { ajustarUrl, ajustarLista } from '../lib/imagens.js'
+import { ajustarCategoria } from './categoriaRoutes.js'
 
 const router = express.Router()
 
@@ -10,11 +12,12 @@ const router = express.Router()
 // O custo só aparece para a administração.
 export function formatarProduto(p, { admin = false } = {}) {
     if (!p) return p
-    const images = Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.image ? [p.image] : [])
+    const images = ajustarLista(Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.image ? [p.image] : []))
     const estoque = Array.isArray(p.estoque) ? p.estoque : []
     const saida = {
         ...p,
-        image: images[0] || p.image || '',
+        image: images[0] || ajustarUrl(p.image) || '',
+        ...(p.category ? { category: ajustarCategoria(p.category) } : {}),
         images,
         sizes: Array.isArray(p.sizes) ? p.sizes : [],
         estoque,
