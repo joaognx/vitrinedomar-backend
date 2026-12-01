@@ -17,7 +17,6 @@ const limitador = rateLimit({
     legacyHeaders: false,
     message: { error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' },
 })
-router.use(limitador)
 
 function usuarioPublico(u) {
     return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role }
@@ -40,7 +39,7 @@ router.get('/config', (req, res) => {
     res.json({ verificacaoEmail: emailAtivo() })
 })
 
-router.post('/cadastro', async (req, res) => {
+router.post('/cadastro', limitador, async (req, res) => {
     const name = String(req.body.name ?? '').trim().slice(0, 120)
     const email = lerEmail(req.body)
     const phone = String(req.body.phone ?? '').trim().slice(0, 30) || null
@@ -81,7 +80,7 @@ router.post('/cadastro', async (req, res) => {
     res.status(201).json({ verificacaoPendente: true, email })
 })
 
-router.post('/verificar', async (req, res) => {
+router.post('/verificar', limitador, async (req, res) => {
     const email = lerEmail(req.body)
     const usuario = await prisma.usuario.findUnique({ where: { email } })
     if (!usuario || usuario.emailVerificado !== false) {
@@ -97,7 +96,7 @@ router.post('/verificar', async (req, res) => {
     res.json(sessao(verificado))
 })
 
-router.post('/reenviar-codigo', async (req, res) => {
+router.post('/reenviar-codigo', limitador, async (req, res) => {
     const email = lerEmail(req.body)
     const usuario = await prisma.usuario.findUnique({ where: { email } })
     if (usuario && usuario.emailVerificado === false && emailAtivo()) {
@@ -112,7 +111,7 @@ router.post('/reenviar-codigo', async (req, res) => {
     res.json({ ok: true })
 })
 
-router.post('/login', async (req, res) => {
+router.post('/login', limitador, async (req, res) => {
     const email = lerEmail(req.body)
     const password = String(req.body.password ?? '')
     const usuario = await prisma.usuario.findUnique({ where: { email } })
@@ -141,7 +140,7 @@ router.post('/login', async (req, res) => {
 })
 
 // Esqueci minha senha: envia um código para o e-mail.
-router.post('/esqueci-senha', async (req, res) => {
+router.post('/esqueci-senha', limitador, async (req, res) => {
     if (!emailAtivo()) {
         return res.status(503).json({ error: 'Recuperação de senha indisponível no momento. Fale com a loja pelo WhatsApp.' })
     }
@@ -160,7 +159,7 @@ router.post('/esqueci-senha', async (req, res) => {
     res.json({ ok: true })
 })
 
-router.post('/redefinir-senha', async (req, res) => {
+router.post('/redefinir-senha', limitador, async (req, res) => {
     const email = lerEmail(req.body)
     const password = String(req.body.password ?? '')
     const usuario = await prisma.usuario.findUnique({ where: { email } })

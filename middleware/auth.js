@@ -46,6 +46,7 @@ export function exigirAdmin(req, res, next) {
                 return res.status(403).json({ error: 'Acesso restrito à administração.' })
             }
             req.usuario.role = 'ADMIN'
+            req.usuario.nome = usuario.name
             next()
         } catch (error) {
             next(error)

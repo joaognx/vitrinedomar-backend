@@ -16,6 +16,31 @@ enum Papel {
 enum MetodoPagamento {
   WHATSAPP
   MERCADO_PAGO
+  // Vendas no balcão da loja física
+  DINHEIRO
+  PIX
+  CARTAO_CREDITO
+  CARTAO_DEBITO
+}
+
+enum OrigemPedido {
+  SITE
+  LOJA
+}
+
+enum TipoMovimento {
+  ENTRADA
+  SAIDA
+  AJUSTE
+}
+
+enum OrigemMovimento {
+  ESTOQUE_INICIAL
+  COMPRA
+  VENDA_SITE
+  VENDA_LOJA
+  CANCELAMENTO
+  AJUSTE_MANUAL
 }
 
 enum StatusPedido {
@@ -55,6 +80,14 @@ model Produto {
   images      String[]
   // Tamanhos disponíveis, ex.: ["P", "M", "G"]. Vazio = tamanho único.
   sizes       String[]
+  // Quantidade por tamanho (size "" = tamanho único). Lista vazia = estoque não controlado.
+  estoque       EstoqueItem[]
+  // Custo médio de compra (para calcular lucro e valor do estoque)
+  custo         Float?
+  // Avisar quando algum tamanho ficar com esta quantidade ou menos
+  estoqueMinimo Int?
+  // false = oculto no site (sem apagar o histórico). null = visível.
+  ativo         Boolean?
   creationAt  DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
@@ -80,13 +113,28 @@ model Usuario {
 }
 
 type ItemPedido {
-  produtoId  String  @db.ObjectId
-  title      String
-  slug       String
-  image      String
-  price      Float
-  size       String?
+  produtoId     String  @db.ObjectId
+  title         String
+  slug          String
+  image         String
+  price         Float
+  size          String?
+  quantidade    Int
+  // Custo do produto no momento da venda (para o lucro)
+  custoUnitario Float?
+}
+
+type EstoqueItem {
+  size       String
   quantidade Int
+}
+
+type ItemCompra {
+  produtoId     String @db.ObjectId
+  title         String
+  size          String
+  quantidade    Int
+  custoUnitario Float
 }
 
 type Endereco {
@@ -113,6 +161,11 @@ model Pedido {
   total          Float
   metodo         MetodoPagamento
   status         StatusPedido    @default(AGUARDANDO_PAGAMENTO)
+  // null = SITE (pedidos antigos)
+  origem         OrigemPedido?
+  desconto       Float?
+  // true enquanto os itens deste pedido estão descontados do estoque
+  estoqueBaixado Boolean?
   mpPreferenceId String?
   mpPaymentId    String?
   creationAt     DateTime        @default(now())
@@ -140,4 +193,65 @@ model Slide {
   ativo       Boolean  @default(true)
   creationAt  DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+// Histórico de tudo que entra e sai do estoque
+model Movimento {
+  id            String          @id @default(auto()) @map("_id") @db.ObjectId
+  produtoId     String          @db.ObjectId
+  produtoTitulo String
+  size          String
+  tipo          TipoMovimento
+  origem        OrigemMovimento
+  // Positivo = entrou, negativo = saiu
+  quantidade    Int
+  saldoApos     Int
+  custoUnitario Float?
+  valorUnitario Float?
+  pedidoId      String?         @db.ObjectId
+  compraId      String?         @db.ObjectId
+  motivo        String?
+  usuarioNome   String?
+  creationAt    DateTime        @default(now())
+}
+
+// Compras de mercadoria (reposição de estoque)
+model Compra {
+  id          String       @id @default(auto()) @map("_id") @db.ObjectId
+  fornecedor  String
+  data        DateTime
+  itens       ItemCompra[]
+  total       Float
+  observacao  String?
+  usuarioNome String?
+  creationAt  DateTime     @default(now())
+}
+
+// Fotos enviadas pelo painel
+model Imagem {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  dados      Bytes
+  tipo       String
+  tamanho    Int
+  creationAt DateTime @default(now())
+}
+
+// Dados da loja editáveis no painel (um único registro)
+model ConfigLoja {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  chave             String   @unique
+  nome              String?
+  razaoSocial       String?
+  documento         String?
+  endereco          String?
+  cidade            String?
+  uf                String?
+  cep               String?
+  telefone          String?
+  whatsapp          String?
+  email             String?
+  instagram         String?
+  horario           String?
+  emailNotificacoes String?
+  updatedAt         DateTime @updatedAt
 }

@@ -4,17 +4,58 @@ import { autenticacaoOpcional, exigirLogin, exigirAdmin } from '../middleware/au
 import { idValido, codigoPedido } from '../lib/util.js'
 import { formatarProduto } from './produtosRoutes.js'
 import { criarPreferencia, mercadoPagoAtivo } from '../lib/mercadopago.js'
+import { baixarPedido, devolverPedido, chaveTamanho } from '../lib/estoque.js'
+import { formatarPedido, mudarStatus, cancelarPedidosAbandonados, STATUS_PEDIDO } from '../lib/pedidos.js'
+import { notificarNovoPedido } from '../lib/notificacoes.js'
 
 const router = express.Router()
 
-const STATUS = ['AGUARDANDO_PAGAMENTO', 'PAGO', 'EM_PREPARO', 'ENVIADO', 'ENTREGUE', 'CANCELADO']
-
-function formatarPedido(p) {
-    return { ...p, codigo: codigoPedido(p.id) }
-}
+const METODOS_LOJA = ['DINHEIRO', 'PIX', 'CARTAO_CREDITO', 'CARTAO_DEBITO']
 
 function texto(v, max = 200) {
     return String(v ?? '').trim().slice(0, max)
+}
+
+const arredondar = (v) => Math.round(v * 100) / 100
+
+// Confere os itens recebidos e monta as linhas do pedido com preços do banco.
+// `precoLivre` permite ao admin vender no balcão por outro preço.
+async function montarItens(itensRecebidos, { precoLivre = false } = {}) {
+    if (!Array.isArray(itensRecebidos) || itensRecebidos.length === 0) return { erro: 'Nenhum produto informado.' }
+    if (itensRecebidos.length > 50) return { erro: 'Pedido com itens demais.' }
+
+    const ids = [...new Set(itensRecebidos.map(i => i.produtoId).filter(idValido))]
+    const produtos = (await prisma.produto.findMany({ where: { id: { in: ids } } })).map(p => formatarProduto(p, { admin: true }))
+    const porId = new Map(produtos.map(p => [p.id, p]))
+
+    const itens = []
+    for (const item of itensRecebidos) {
+        const produto = porId.get(item.produtoId)
+        if (!produto || (!precoLivre && produto.ativo === false)) {
+            return { erro: 'Um dos produtos da sacola não está mais disponível.' }
+        }
+        const quantidade = Number(item.quantidade)
+        if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 99) return { erro: 'Quantidade inválida.' }
+
+        let size = item.size ? chaveTamanho(item.size) : null
+        if (produto.sizes.length > 0) {
+            if (!size || !produto.sizes.includes(size)) return { erro: `Escolha um tamanho disponível para "${produto.title}".` }
+        } else {
+            size = null
+        }
+
+        let price = produto.price
+        if (precoLivre && item.preco !== undefined && item.preco !== '') {
+            price = Number(String(item.preco).replace(',', '.'))
+            if (!Number.isFinite(price) || price < 0) return { erro: `Preço inválido para "${produto.title}".` }
+            price = arredondar(price)
+        }
+        itens.push({
+            produtoId: produto.id, title: produto.title, slug: produto.slug, image: produto.image,
+            price, size, quantidade, custoUnitario: produto.custo ?? null,
+        })
+    }
+    return { itens }
 }
 
 // Informa ao site quais formas de pagamento estão disponíveis.
@@ -22,6 +63,7 @@ router.get('/config', (req, res) => {
     res.json({ mercadoPago: mercadoPagoAtivo() })
 })
 
+// ---- Pedido feito pelo site ----
 router.post('/', autenticacaoOpcional, async (req, res) => {
     const body = req.body || {}
     const metodo = body.metodo === 'MERCADO_PAGO' ? 'MERCADO_PAGO' : 'WHATSAPP'
@@ -52,43 +94,28 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
     }
 
     // Os preços são sempre recalculados no servidor; o carrinho do navegador só informa ids e quantidades.
-    const itensRecebidos = Array.isArray(body.itens) ? body.itens : []
-    if (itensRecebidos.length === 0) return res.status(400).json({ error: 'Sua sacola está vazia.' })
-    if (itensRecebidos.length > 50) return res.status(400).json({ error: 'Pedido com itens demais.' })
-
-    const ids = [...new Set(itensRecebidos.map(i => i.produtoId).filter(idValido))]
-    const produtos = (await prisma.produto.findMany({ where: { id: { in: ids } } })).map(formatarProduto)
-    const porId = new Map(produtos.map(p => [p.id, p]))
-
-    const itens = []
-    for (const item of itensRecebidos) {
-        const produto = porId.get(item.produtoId)
-        if (!produto) return res.status(400).json({ error: 'Um dos produtos da sacola não está mais disponível.' })
-        const quantidade = Number(item.quantidade)
-        if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 99) {
-            return res.status(400).json({ error: 'Quantidade inválida.' })
-        }
-        let size = item.size ? String(item.size).toUpperCase() : null
-        if (produto.sizes.length > 0) {
-            if (!size || !produto.sizes.includes(size)) {
-                return res.status(400).json({ error: `Escolha um tamanho disponível para "${produto.title}".` })
-            }
-        } else {
-            size = null
-        }
-        itens.push({
-            produtoId: produto.id, title: produto.title, slug: produto.slug,
-            image: produto.image, price: produto.price, size, quantidade,
-        })
-    }
-    const total = Math.round(itens.reduce((s, i) => s + i.price * i.quantidade, 0) * 100) / 100
+    if (!Array.isArray(body.itens) || body.itens.length === 0) return res.status(400).json({ error: 'Sua sacola está vazia.' })
+    const { itens, erro } = await montarItens(body.itens)
+    if (erro) return res.status(400).json({ error: erro })
+    const total = arredondar(itens.reduce((s, i) => s + i.price * i.quantidade, 0))
 
     let pedido = await prisma.pedido.create({
         data: {
-            usuarioId: req.usuario?.id ?? null,
+            usuarioId: req.usuario?.id ?? null, origem: 'SITE',
             nome, telefone, email, entrega, endereco, observacao, itens, total, metodo,
         },
     })
+
+    // Separa as peças no estoque; se faltar algo, o pedido não é criado.
+    try {
+        if (await baixarPedido(pedido, 'VENDA_SITE', nome)) {
+            pedido = await prisma.pedido.update({ where: { id: pedido.id }, data: { estoqueBaixado: true } })
+        }
+    } catch (error) {
+        await prisma.pedido.delete({ where: { id: pedido.id } })
+        if (error.expose) return res.status(error.status).json({ error: `${error.message} Atualize a sacola e tente de novo.` })
+        throw error
+    }
 
     let checkoutUrl = null
     if (metodo === 'MERCADO_PAGO') {
@@ -98,11 +125,12 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
             checkoutUrl = pref.init_point
         } catch (error) {
             console.error('Erro Mercado Pago:', error.message, error.detalhes)
-            await prisma.pedido.update({ where: { id: pedido.id }, data: { status: 'CANCELADO' } })
+            await mudarStatus(pedido, 'CANCELADO', { usuarioNome: 'Automático (erro no Mercado Pago)' })
             return res.status(502).json({ error: 'Não foi possível iniciar o pagamento. Tente novamente ou finalize pelo WhatsApp.' })
         }
     }
 
+    notificarNovoPedido(pedido)
     res.status(201).json({ pedido: formatarPedido(pedido), checkoutUrl })
 })
 
@@ -126,22 +154,62 @@ router.get('/:id/resumo', async (req, res) => {
 // ---- Administração ----
 
 router.get('/', exigirAdmin, async (req, res) => {
+    await cancelarPedidosAbandonados().catch(() => {})
     const where = {}
-    if (STATUS.includes(req.query.status)) where.status = req.query.status
-    const pedidos = await prisma.pedido.findMany({ where, orderBy: { creationAt: 'desc' } })
+    if (STATUS_PEDIDO.includes(req.query.status)) where.status = req.query.status
+    let pedidos = await prisma.pedido.findMany({ where, orderBy: { creationAt: 'desc' } })
+    if (req.query.origem === 'SITE') pedidos = pedidos.filter(p => p.origem !== 'LOJA')
+    if (req.query.origem === 'LOJA') pedidos = pedidos.filter(p => p.origem === 'LOJA')
     res.json(pedidos.map(formatarPedido))
+})
+
+// Venda no balcão da loja física: já sai como entregue e dá baixa no estoque.
+router.post('/balcao', exigirAdmin, async (req, res) => {
+    const body = req.body || {}
+    if (!METODOS_LOJA.includes(body.metodo)) return res.status(400).json({ error: 'Escolha a forma de pagamento.' })
+    const { itens, erro } = await montarItens(body.itens, { precoLivre: true })
+    if (erro) return res.status(400).json({ error: erro })
+
+    const subtotal = arredondar(itens.reduce((s, i) => s + i.price * i.quantidade, 0))
+    const desconto = Math.min(subtotal, Math.max(0, arredondar(Number(String(body.desconto ?? 0).replace(',', '.')) || 0)))
+    const total = arredondar(subtotal - desconto)
+
+    let pedido = await prisma.pedido.create({
+        data: {
+            origem: 'LOJA', status: 'ENTREGUE', metodo: body.metodo, entrega: 'RETIRADA',
+            nome: texto(body.nome, 120) || 'Cliente da loja', telefone: texto(body.telefone, 30),
+            email: null, observacao: texto(body.observacao, 500) || null,
+            itens, total, desconto: desconto || null,
+        },
+    })
+    try {
+        if (await baixarPedido(pedido, 'VENDA_LOJA', req.usuario.nome)) {
+            pedido = await prisma.pedido.update({ where: { id: pedido.id }, data: { estoqueBaixado: true } })
+        }
+    } catch (error) {
+        await prisma.pedido.delete({ where: { id: pedido.id } })
+        throw error
+    }
+    res.status(201).json(formatarPedido(pedido))
 })
 
 router.patch('/:id/status', exigirAdmin, async (req, res) => {
     if (!idValido(req.params.id)) return res.status(404).json({ error: 'Pedido não encontrado.' })
-    if (!STATUS.includes(req.body.status)) return res.status(400).json({ error: 'Status inválido.' })
-    try {
-        const pedido = await prisma.pedido.update({ where: { id: req.params.id }, data: { status: req.body.status } })
-        res.json(formatarPedido(pedido))
-    } catch (error) {
-        if (error.code === 'P2025') return res.status(404).json({ error: 'Pedido não encontrado.' })
-        throw error
-    }
+    if (!STATUS_PEDIDO.includes(req.body.status)) return res.status(400).json({ error: 'Status inválido.' })
+    const pedido = await prisma.pedido.findUnique({ where: { id: req.params.id } })
+    if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' })
+    const atualizado = await mudarStatus(pedido, req.body.status, { usuarioNome: req.usuario.nome })
+    res.json(formatarPedido(atualizado))
+})
+
+// Excluir (ex.: pedidos de teste). Devolve as peças ao estoque antes.
+router.delete('/:id', exigirAdmin, async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Pedido não encontrado.' })
+    const pedido = await prisma.pedido.findUnique({ where: { id: req.params.id } })
+    if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' })
+    if (pedido.estoqueBaixado) await devolverPedido(pedido, req.usuario.nome, 'Pedido excluído')
+    await prisma.pedido.delete({ where: { id: pedido.id } })
+    res.json({ ok: true })
 })
 
 export default router

@@ -8,6 +8,42 @@ router.use(exigirAdmin)
 
 const publico = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, creationAt: u.creationAt })
 
+// Clientes cadastrados, com quantidade e valor dos pedidos
+router.get('/clientes', async (req, res) => {
+    const busca = String(req.query.busca ?? '').trim().toLowerCase()
+    const [clientes, pedidos] = await Promise.all([
+        prisma.usuario.findMany({ where: { role: 'CLIENTE' }, orderBy: { creationAt: 'desc' } }),
+        prisma.pedido.findMany({ where: { usuarioId: { not: null } } }),
+    ])
+    const porCliente = new Map()
+    for (const p of pedidos) {
+        if (!p.usuarioId) continue
+        const atual = porCliente.get(p.usuarioId) || { pedidos: 0, total: 0, ultimo: null }
+        atual.pedidos++
+        if (p.status !== 'CANCELADO') atual.total = Math.round((atual.total + p.total) * 100) / 100
+        if (!atual.ultimo || p.creationAt > atual.ultimo) atual.ultimo = p.creationAt
+        porCliente.set(p.usuarioId, atual)
+    }
+    const lista = clientes
+        .filter(c => !busca || c.name.toLowerCase().includes(busca) || c.email.includes(busca) || (c.phone || '').includes(busca))
+        .map(c => ({
+            ...publico(c),
+            emailVerificado: c.emailVerificado !== false,
+            ...(porCliente.get(c.id) || { pedidos: 0, total: 0, ultimo: null }),
+        }))
+    res.json(lista)
+})
+
+// Exclui a conta de um cliente (os pedidos continuam no histórico, sem vínculo com a conta).
+router.delete('/clientes/:id', async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Cliente não encontrado.' })
+    const usuario = await prisma.usuario.findUnique({ where: { id: req.params.id } })
+    if (!usuario || usuario.role !== 'CLIENTE') return res.status(404).json({ error: 'Cliente não encontrado.' })
+    await prisma.pedido.updateMany({ where: { usuarioId: usuario.id }, data: { usuarioId: null } })
+    await prisma.usuario.delete({ where: { id: usuario.id } })
+    res.json({ ok: true })
+})
+
 router.get('/admins', async (req, res) => {
     const admins = await prisma.usuario.findMany({ where: { role: 'ADMIN' }, orderBy: { creationAt: 'asc' } })
     res.json(admins.map(publico))
