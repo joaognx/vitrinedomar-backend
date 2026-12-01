@@ -73,6 +73,11 @@ Regras de senha: mínimo de 8 caracteres, com letras e números; senhas muito co
 - `/config`: nome, razão social, CNPJ/CPF, endereço, horário, WhatsApp, e-mail, Instagram e o e-mail que recebe aviso de pedido novo. Tudo editável no painel.
 - `/imagens`: as fotos enviadas pelo painel ficam guardadas no próprio MongoDB, já reduzidas pelo navegador (~150–300 KB cada). O plano gratuito do Atlas (512 MB) comporta alguns milhares de fotos.
 
+## Textos das páginas
+As páginas **Sobre nós**, **Trocas e devoluções** e **Política de privacidade** são editáveis no painel (aba *Textos*). O texto original fica em `lib/paginasPadrao.js` e pode ser restaurado a qualquer momento.
+
+Formato: linha em branco separa parágrafos; `## ` subtítulo; `- ` lista; `> ` destaque; `**negrito**`; `[texto](https://…)`, `[texto](/priv)` ou `[texto](whatsapp)` para links. Campos automáticos que puxam os dados da loja: `{loja}`, `{identificacao}`, `{endereco}`, `{telefone}`, `{email}`, `{instagram}`. O site nunca interpreta HTML digitado, e links só aceitam páginas do site, `https`, `mailto`, `tel` ou o WhatsApp da loja.
+
 ## Mercado Pago
 1. Em [Suas integrações](https://www.mercadopago.com.br/developers/panel/app), crie uma aplicação do tipo *Checkout Pro*.
 2. Copie o **Access Token de produção** (ou o de teste, para testar) para `MP_ACCESS_TOKEN`.
@@ -109,6 +114,7 @@ Regras de senha: mínimo de 8 caracteres, com letras e números; senhas muito co
 | GET · PUT | `/config` · `/config/admin` | público / admin | Dados da loja |
 | POST · GET | `/imagens` · `/imagens/:id` | admin / público | Envio e leitura de fotos |
 | GET, DELETE | `/usuarios/clientes[/:id]` | admin | Clientes cadastrados |
+| GET · PUT · DELETE | `/paginas/:slug` | público / admin | Textos das páginas (DELETE restaura o original) |
 | GET | `/slides` | público | Slides ativos do carrossel |
 | GET | `/slides/todos` | admin | Todos os slides |
 | POST, PUT, DELETE | `/slides[/:id]` · PUT `/slides/ordem` | admin | Gerenciar e reordenar o carrossel |

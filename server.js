@@ -13,6 +13,7 @@ import comprasRoutes from './routes/comprasRoutes.js'
 import relatoriosRoutes from './routes/relatoriosRoutes.js'
 import configRoutes from './routes/configRoutes.js'
 import imagensRoutes from './routes/imagensRoutes.js'
+import paginasRoutes from './routes/paginasRoutes.js'
 import { cancelarPedidosAbandonados } from './lib/pedidos.js'
 
 const app = express()
@@ -35,6 +36,7 @@ app.use('/estoque', estoqueRoutes)
 app.use('/compras', comprasRoutes)
 app.use('/relatorios', relatoriosRoutes)
 app.use('/config', configRoutes)
+app.use('/paginas', paginasRoutes)
 
 app.use((req, res) => res.status(404).json({ error: 'Rota não encontrada.' }))
 

@@ -255,3 +255,13 @@ model ConfigLoja {
   emailNotificacoes String?
   updatedAt         DateTime @updatedAt
 }
+
+// Textos das páginas institucionais (Sobre, Trocas, Privacidade), editáveis no painel
+model Pagina {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  slug        String   @unique
+  titulo      String
+  conteudo    String
+  usuarioNome String?
+  updatedAt   DateTime @updatedAt
+}
