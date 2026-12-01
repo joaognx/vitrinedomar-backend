@@ -2,7 +2,7 @@ import express from 'express'
 import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
 import { gerarSlug, idValido, removerAcentos, TAMANHOS_VALIDOS } from '../lib/util.js'
-import { controlaEstoque, movimentar, tamanhosDoEstoque } from '../lib/estoque.js'
+import { controlaEstoque, movimentar, tamanhosDoEstoque, saldoDe } from '../lib/estoque.js'
 
 const router = express.Router()
 
@@ -96,6 +96,44 @@ router.get('/', async (req, res) => {
     if (Number.isInteger(n) && n > 0) produtos = produtos.slice(0, n)
 
     res.json(produtos.map(p => formatarProduto(p)))
+})
+
+// Produto com estoque controlado e nenhum tamanho disponível
+function estaEsgotado(p) {
+    if (!controlaEstoque(p)) return false
+    return tamanhosDoEstoque(p).every(s => saldoDe(p, s) <= 0)
+}
+
+// Novidades da página inicial: as escolhidas no painel (na ordem escolhida)
+// ou, se nenhuma foi escolhida, as 10 mais recentes. Nunca mostra esgotados ou ocultos.
+router.get('/novidades', async (req, res) => {
+    const todos = (await prisma.produto.findMany({ include: { category: true }, orderBy: { creationAt: 'desc' } }))
+        .filter(p => p.ativo !== false && !estaEsgotado(p))
+    const escolhidos = todos.filter(p => p.novidadeOrdem != null).sort((a, b) => a.novidadeOrdem - b.novidadeOrdem)
+    const lista = escolhidos.length ? escolhidos : todos.slice(0, 10)
+    res.json(lista.map(p => formatarProduto(p)))
+})
+
+// Define a lista de Novidades (ids na ordem). Lista vazia = volta ao automático.
+router.put('/novidades', exigirAdmin, async (req, res) => {
+    const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).filter(idValido))].slice(0, 20)
+    await prisma.produto.updateMany({ where: {}, data: { novidadeOrdem: null } })
+    await Promise.all(ids.map((id, i) => prisma.produto.update({ where: { id }, data: { novidadeOrdem: i } }).catch(() => null)))
+    res.json({ ids })
+})
+
+// Preço e disponibilidade atuais dos itens da sacola: ?ids=a,b,c
+router.get('/disponibilidade', async (req, res) => {
+    const ids = [...new Set(String(req.query.ids ?? '').split(',').filter(idValido))].slice(0, 50)
+    if (!ids.length) return res.json([])
+    const produtos = await prisma.produto.findMany({ where: { id: { in: ids } }, include: { category: true } })
+    res.json(produtos.map(p => {
+        const f = formatarProduto(p)
+        return {
+            id: f.id, title: f.title, slug: f.slug, price: f.price, image: f.image, sizes: f.sizes,
+            categoriaSlug: f.category?.slug, ativo: f.ativo, controlaEstoque: f.controlaEstoque, estoque: f.estoque,
+        }
+    }))
 })
 
 // Lista completa para o painel (inclui ocultos, custo e estoque mínimo).

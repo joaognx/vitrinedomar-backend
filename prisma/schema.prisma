@@ -21,6 +21,8 @@ enum MetodoPagamento {
   PIX
   CARTAO_CREDITO
   CARTAO_DEBITO
+  // Link de pagamento InfinitePay (cartão ou Pix)
+  INFINITEPAY
 }
 
 enum OrigemPedido {
@@ -62,6 +64,8 @@ model Categoria {
   name       String    @unique
   slug       String    @unique
   image      String
+  // Ordem no menu; as 4 primeiras com produtos aparecem em "Populares"
+  ordem      Int?
   produtos   Produto[]
   creationAt DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
@@ -88,6 +92,8 @@ model Produto {
   estoqueMinimo Int?
   // false = oculto no site (sem apagar o histórico). null = visível.
   ativo         Boolean?
+  // Posição em "Novidades" na página inicial (null = não escolhido)
+  novidadeOrdem Int?
   creationAt  DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
@@ -168,6 +174,14 @@ model Pedido {
   estoqueBaixado Boolean?
   mpPreferenceId String?
   mpPaymentId    String?
+  // Quem processa o pagamento online: CHAVE (Pix da loja), MERCADO_PAGO ou INFINITEPAY
+  provedor       String?
+  // Pix: código "copia e cola" (também vira o QR Code) e validade
+  pixCopiaECola  String?
+  pixExpiraEm    DateTime?
+  // Link de pagamento (Mercado Pago ou InfinitePay) e id da transação
+  checkoutUrl    String?
+  pagamentoId    String?
   creationAt     DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 }
@@ -253,6 +267,14 @@ model ConfigLoja {
   instagram         String?
   horario           String?
   emailNotificacoes String?
+  // Pagamentos
+  pixChave          String?
+  pixTipoChave      String?
+  pixNome           String?
+  pixCidade         String?
+  pixProvedor       String?
+  cartaoProvedor    String?
+  infinitePayHandle String?
   updatedAt         DateTime @updatedAt
 }
 

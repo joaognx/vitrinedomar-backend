@@ -140,7 +140,7 @@ function enviarCsv(res, nome, cabecalho, linhas) {
 
 const NOMES = {
     WHATSAPP: 'WhatsApp', MERCADO_PAGO: 'Mercado Pago', DINHEIRO: 'Dinheiro', PIX: 'Pix',
-    CARTAO_CREDITO: 'Cartão de crédito', CARTAO_DEBITO: 'Cartão de débito',
+    CARTAO_CREDITO: 'Cartão de crédito', CARTAO_DEBITO: 'Cartão de débito', INFINITEPAY: 'InfinitePay',
     ESTOQUE_INICIAL: 'Estoque inicial', COMPRA: 'Compra', VENDA_SITE: 'Venda no site', VENDA_LOJA: 'Venda na loja',
     CANCELAMENTO: 'Devolução (cancelamento)', AJUSTE_MANUAL: 'Ajuste',
 }

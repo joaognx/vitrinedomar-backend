@@ -15,6 +15,7 @@ function montar(slug, salvo) {
         titulo: salvo?.titulo ?? padrao.titulo,
         conteudo: salvo?.conteudo ?? padrao.conteudo,
         personalizado: Boolean(salvo),
+        somenteSeEditado: Boolean(padrao.somenteSeEditado),
         atualizadoEm: salvo?.updatedAt ?? null,
         atualizadoPor: salvo?.usuarioNome ?? null,
     }

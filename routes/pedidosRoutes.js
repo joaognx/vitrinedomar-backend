@@ -3,7 +3,12 @@ import prisma from '../lib/prisma.js'
 import { autenticacaoOpcional, exigirLogin, exigirAdmin } from '../middleware/auth.js'
 import { idValido, codigoPedido } from '../lib/util.js'
 import { formatarProduto } from './produtosRoutes.js'
-import { criarPreferencia, mercadoPagoAtivo } from '../lib/mercadopago.js'
+import { criarPreferencia, criarPagamentoPix, mercadoPagoAtivo } from '../lib/mercadopago.js'
+import { criarLinkInfinitePay } from '../lib/infinitepay.js'
+import { gerarPixCopiaECola } from '../lib/pix.js'
+import { lerConfig } from '../lib/config.js'
+import { recursosPagamento } from '../lib/pagamentos.js'
+import { sincronizarPagamento } from './pagamentosRoutes.js'
 import { baixarPedido, devolverPedido, chaveTamanho } from '../lib/estoque.js'
 import { formatarPedido, mudarStatus, cancelarPedidosAbandonados, STATUS_PEDIDO } from '../lib/pedidos.js'
 import { notificarNovoPedido } from '../lib/notificacoes.js'
@@ -64,9 +69,13 @@ router.get('/config', (req, res) => {
 })
 
 // ---- Pedido feito pelo site ----
+const METODOS_SITE = ['WHATSAPP', 'PIX', 'MERCADO_PAGO', 'INFINITEPAY']
+
 router.post('/', autenticacaoOpcional, async (req, res) => {
     const body = req.body || {}
-    const metodo = body.metodo === 'MERCADO_PAGO' ? 'MERCADO_PAGO' : 'WHATSAPP'
+    const metodo = METODOS_SITE.includes(body.metodo) ? body.metodo : 'WHATSAPP'
+    const config = await lerConfig()
+    const recursos = recursosPagamento(config)
     const entrega = body.entrega === 'ENTREGA' ? 'ENTREGA' : 'RETIRADA'
 
     const nome = texto(body.nome, 120)
@@ -76,10 +85,13 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
 
     if (!nome) return res.status(400).json({ error: 'Informe seu nome.' })
     if (telefone.replace(/\D/g, '').length < 10) return res.status(400).json({ error: 'Informe um telefone com DDD.' })
-    if (metodo === 'MERCADO_PAGO') {
-        if (!mercadoPagoAtivo()) return res.status(400).json({ error: 'Pagamento online indisponível no momento.' })
-        if (!email) return res.status(400).json({ error: 'Informe seu e-mail para pagar online.' })
-    }
+    // Confere se a forma escolhida está ativa nos Dados da loja
+    const indisponivel = { error: 'Essa forma de pagamento não está disponível no momento. Escolha outra.' }
+    if (metodo === 'PIX' && !recursos.pix) return res.status(400).json(indisponivel)
+    if (metodo === 'MERCADO_PAGO' && (recursos.cartao !== 'MERCADO_PAGO' || !mercadoPagoAtivo())) return res.status(400).json(indisponivel)
+    if (metodo === 'INFINITEPAY' && recursos.cartao !== 'INFINITEPAY') return res.status(400).json(indisponivel)
+    const usaMercadoPago = metodo === 'MERCADO_PAGO' || (metodo === 'PIX' && recursos.pix === 'MERCADO_PAGO')
+    if (usaMercadoPago && !email) return res.status(400).json({ error: 'Informe seu e-mail para pagar online.' })
 
     let endereco = null
     if (entrega === 'ENTREGA') {
@@ -118,16 +130,36 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
     }
 
     let checkoutUrl = null
-    if (metodo === 'MERCADO_PAGO') {
-        try {
+    const codigo = codigoPedido(pedido.id)
+    try {
+        if (metodo === 'MERCADO_PAGO') {
             const pref = await criarPreferencia(pedido)
-            pedido = await prisma.pedido.update({ where: { id: pedido.id }, data: { mpPreferenceId: pref.id } })
             checkoutUrl = pref.init_point
-        } catch (error) {
-            console.error('Erro Mercado Pago:', error.message, error.detalhes)
-            await mudarStatus(pedido, 'CANCELADO', { usuarioNome: 'Automático (erro no Mercado Pago)' })
-            return res.status(502).json({ error: 'Não foi possível iniciar o pagamento. Tente novamente ou finalize pelo WhatsApp.' })
+            pedido = await prisma.pedido.update({
+                where: { id: pedido.id },
+                data: { mpPreferenceId: pref.id, provedor: 'MERCADO_PAGO', checkoutUrl },
+            })
+        } else if (metodo === 'INFINITEPAY') {
+            checkoutUrl = await criarLinkInfinitePay(pedido, config.infinitePayHandle)
+            pedido = await prisma.pedido.update({ where: { id: pedido.id }, data: { provedor: 'INFINITEPAY', checkoutUrl } })
+        } else if (metodo === 'PIX' && recursos.pix === 'MERCADO_PAGO') {
+            const pix = await criarPagamentoPix(pedido, { codigo, loja: config.nome })
+            pedido = await prisma.pedido.update({
+                where: { id: pedido.id },
+                data: { provedor: 'MERCADO_PAGO', mpPaymentId: pix.id, pixCopiaECola: pix.copiaECola, pixExpiraEm: pix.expiraEm },
+            })
+        } else if (metodo === 'PIX') {
+            // Pix direto para a chave da loja: o código já sai com o valor e o número do pedido
+            const copiaECola = gerarPixCopiaECola({
+                chave: config.pixChave, nome: config.pixNome || config.nome, cidade: config.pixCidade || config.cidade,
+                valor: pedido.total, txid: `VDM${codigo}`,
+            })
+            pedido = await prisma.pedido.update({ where: { id: pedido.id }, data: { provedor: 'CHAVE', pixCopiaECola: copiaECola } })
         }
+    } catch (error) {
+        console.error(`Erro ao iniciar pagamento (${metodo}):`, error.message, error.detalhes || '')
+        await mudarStatus(pedido, 'CANCELADO', { usuarioNome: 'Automático (erro ao iniciar pagamento)' })
+        return res.status(502).json({ error: 'Não foi possível iniciar o pagamento agora. Tente de novo ou escolha "Combinar pelo WhatsApp".' })
     }
 
     notificarNovoPedido(pedido)
@@ -141,6 +173,31 @@ router.get('/meus', exigirLogin, async (req, res) => {
         orderBy: { creationAt: 'desc' },
     })
     res.json(pedidos.map(formatarPedido))
+})
+
+// Dados para a página de pagamento do pedido (QR Code Pix). Sem dados pessoais.
+const ultimaConsultaMP = new Map()
+router.get('/:id/pagamento', async (req, res) => {
+    if (!idValido(req.params.id)) return res.status(404).json({ error: 'Pedido não encontrado.' })
+    let p = await prisma.pedido.findUnique({ where: { id: req.params.id } })
+    if (!p || p.origem === 'LOJA') return res.status(404).json({ error: 'Pedido não encontrado.' })
+
+    // Pix do Mercado Pago: confere o status direto lá (no máximo a cada 10s), além do webhook
+    if (p.status === 'AGUARDANDO_PAGAMENTO' && p.provedor === 'MERCADO_PAGO' && p.mpPaymentId && mercadoPagoAtivo()) {
+        const agora = Date.now()
+        if (agora - (ultimaConsultaMP.get(p.id) || 0) > 10000) {
+            ultimaConsultaMP.set(p.id, agora)
+            const atualizado = await sincronizarPagamento(p.mpPaymentId).catch(() => null)
+            if (atualizado) p = atualizado
+        }
+    }
+    res.json({
+        id: p.id, codigo: codigoPedido(p.id), status: p.status, total: p.total, metodo: p.metodo,
+        provedor: p.provedor || null, pixCopiaECola: p.pixCopiaECola || null, pixExpiraEm: p.pixExpiraEm || null,
+        checkoutUrl: p.status === 'AGUARDANDO_PAGAMENTO' ? p.checkoutUrl || null : null,
+        entrega: p.entrega, primeiroNome: String(p.nome).split(' ')[0],
+        itens: p.itens.map(i => ({ title: i.title, size: i.size, quantidade: i.quantidade, price: i.price })),
+    })
 })
 
 // Resumo público (sem dados pessoais) usado na página de retorno do pagamento.
