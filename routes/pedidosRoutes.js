@@ -4,7 +4,7 @@ import { autenticacaoOpcional, exigirLogin, exigirAdmin } from '../middleware/au
 import { idValido, codigoPedido } from '../lib/util.js'
 import { formatarProduto } from './produtosRoutes.js'
 import { criarPreferencia, criarPagamentoPix, mercadoPagoAtivo } from '../lib/mercadopago.js'
-import { criarLinkInfinitePay } from '../lib/infinitepay.js'
+import { criarLinkInfinitePay, MINIMO_INFINITEPAY } from '../lib/infinitepay.js'
 import { gerarPixCopiaECola } from '../lib/pix.js'
 import { lerConfig } from '../lib/config.js'
 import { recursosPagamento } from '../lib/pagamentos.js'
@@ -110,6 +110,9 @@ router.post('/', autenticacaoOpcional, async (req, res) => {
     const { itens, erro } = await montarItens(body.itens)
     if (erro) return res.status(400).json({ error: erro })
     const total = arredondar(itens.reduce((s, i) => s + i.price * i.quantidade, 0))
+    if (metodo === 'INFINITEPAY' && total < MINIMO_INFINITEPAY) {
+        return res.status(400).json({ error: 'O pagamento com cartão é a partir de R$ 1,00. Escolha Pix ou "Combinar pelo WhatsApp".' })
+    }
 
     let pedido = await prisma.pedido.create({
         data: {
