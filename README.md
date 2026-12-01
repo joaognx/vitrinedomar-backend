@@ -59,6 +59,20 @@ Regras de senha: mínimo de 8 caracteres, com letras e números; senhas muito co
 - **Pelo terminal** (para o primeiro admin, ou se perder o acesso): `npm run criar-admin -- email "senha" "Nome"`.
 - O acesso de admin é conferido no banco a cada ação: quem tiver o acesso removido perde o painel na hora.
 
+## Estoque, compras e vendas
+- **Estoque por tamanho.** Um produto sem nenhuma quantidade cadastrada fica "não controlado" e aparece sempre disponível. Ao definir as quantidades (no cadastro, na aba Estoque ou numa compra), o site passa a mostrar "Esgotado".
+- **Pedido do site:** separa as peças na hora. Se faltar, o pedido é recusado com a mensagem "Só resta 1 unidade…". **Cancelar** devolve as peças, e voltar de "cancelado" tira de novo.
+- **Venda no balcão** (`POST /pedidos/balcao`): já sai como entregue, dá baixa e entra no faturamento. Aceita preço diferente e desconto.
+- **Compras** (`/compras`): dão entrada nas peças e atualizam o **custo médio** do produto. Uma compra lançada por engano pode ser desfeita enquanto as peças ainda estiverem no estoque.
+- **Histórico** (`/estoque/movimentos`): toda entrada e saída fica registrada com data, saldo, motivo e quem fez.
+- **Relatórios** (`/relatorios/resumo`): faturamento confirmado, lucro bruto (preço − custo da peça no momento da venda), ticket médio, site × loja, formas de pagamento, peças que entraram e saíram, mais vendidos, valor do estoque e estoque baixo. Exportação em CSV para o Excel: `vendas.csv`, `movimentos.csv` e `estoque.csv`.
+- Pedidos do Mercado Pago que ficam 4 dias sem pagamento são cancelados sozinhos e devolvem as peças.
+- Duas vendas ao mesmo tempo do último item não conseguem baixar o mesmo saldo (há uma trava que confere a versão do produto).
+
+## Dados da loja e fotos
+- `/config`: nome, razão social, CNPJ/CPF, endereço, horário, WhatsApp, e-mail, Instagram e o e-mail que recebe aviso de pedido novo. Tudo editável no painel.
+- `/imagens`: as fotos enviadas pelo painel ficam guardadas no próprio MongoDB, já reduzidas pelo navegador (~150–300 KB cada). O plano gratuito do Atlas (512 MB) comporta alguns milhares de fotos.
+
 ## Mercado Pago
 1. Em [Suas integrações](https://www.mercadopago.com.br/developers/panel/app), crie uma aplicação do tipo *Checkout Pro*.
 2. Copie o **Access Token de produção** (ou o de teste, para testar) para `MP_ACCESS_TOKEN`.
@@ -85,6 +99,16 @@ Regras de senha: mínimo de 8 caracteres, com letras e números; senhas muito co
 | GET | `/pedidos/:id/resumo` | público | Status/total (página de retorno) |
 | GET | `/pedidos?status=` | admin | Todos os pedidos |
 | PATCH | `/pedidos/:id/status` | admin | Alterar status |
+| GET | `/produtos/admin/todos` | admin | Todos os produtos, com custo e ocultos |
+| POST | `/pedidos/balcao` | admin | Venda na loja física |
+| DELETE | `/pedidos/:id` | admin | Excluir pedido (devolve o estoque) |
+| GET, PUT | `/estoque` · `/estoque/:produtoId` | admin | Estoque, ajustes, custo e mínimo |
+| GET | `/estoque/movimentos` | admin | Histórico de entradas e saídas |
+| GET, POST, DELETE | `/compras[/:id]` | admin | Compras de fornecedor |
+| GET | `/relatorios/resumo` · `/relatorios/*.csv` | admin | Relatórios e exportação |
+| GET · PUT | `/config` · `/config/admin` | público / admin | Dados da loja |
+| POST · GET | `/imagens` · `/imagens/:id` | admin / público | Envio e leitura de fotos |
+| GET, DELETE | `/usuarios/clientes[/:id]` | admin | Clientes cadastrados |
 | GET | `/slides` | público | Slides ativos do carrossel |
 | GET | `/slides/todos` | admin | Todos os slides |
 | POST, PUT, DELETE | `/slides[/:id]` · PUT `/slides/ordem` | admin | Gerenciar e reordenar o carrossel |
