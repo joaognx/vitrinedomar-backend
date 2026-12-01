@@ -7,8 +7,10 @@ if (!SECRET) {
     console.warn('[aviso] JWT_SECRET não definido no .env — login não funcionará.')
 }
 
-export function gerarToken(usuario) {
-    return jwt.sign({ sub: usuario.id, role: usuario.role }, SECRET, { expiresIn: '7d' })
+// "Manter conectado": 30 dias (admin, 7). Sem marcar: 12 horas (e o site esquece ao fechar o navegador).
+export function gerarToken(usuario, { lembrar = false } = {}) {
+    const validade = lembrar ? (usuario.role === 'ADMIN' ? '7d' : '30d') : '12h'
+    return jwt.sign({ sub: usuario.id, role: usuario.role }, SECRET, { expiresIn: validade })
 }
 
 function lerToken(req) {

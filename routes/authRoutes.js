@@ -22,7 +22,7 @@ function usuarioPublico(u) {
     return { id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role }
 }
 
-const sessao = (u) => ({ token: gerarToken(u), usuario: usuarioPublico(u) })
+const sessao = (u, req) => ({ token: gerarToken(u, { lembrar: req?.body?.lembrar === true }), usuario: usuarioPublico(u) })
 const emailValido = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 120
 const lerEmail = (body) => String(body?.email ?? '').trim().toLowerCase()
 
@@ -62,7 +62,7 @@ router.post('/cadastro', limitador, async (req, res) => {
         const usuario = existente
             ? await prisma.usuario.update({ where: { id: existente.id }, data: { name, phone, passwordHash, emailVerificado: true } })
             : await prisma.usuario.create({ data: { name, email, phone, passwordHash, emailVerificado: true } })
-        return res.status(201).json(sessao(usuario))
+        return res.status(201).json(sessao(usuario, req))
     }
 
     // Cadastro ainda não confirmado com o mesmo e-mail: atualiza os dados e reenvia o código.
@@ -93,7 +93,7 @@ router.post('/verificar', limitador, async (req, res) => {
         where: { id: usuario.id },
         data: { emailVerificado: true, ...LIMPAR_CODIGO },
     })
-    res.json(sessao(verificado))
+    res.json(sessao(verificado, req))
 })
 
 router.post('/reenviar-codigo', limitador, async (req, res) => {
@@ -123,7 +123,7 @@ router.post('/login', limitador, async (req, res) => {
     if (usuario.emailVerificado === false) {
         if (!emailAtivo()) {
             const liberado = await prisma.usuario.update({ where: { id: usuario.id }, data: { emailVerificado: true } })
-            return res.json(sessao(liberado))
+            return res.json(sessao(liberado, req))
         }
         try {
             await enviarSePossivel(usuario, 'VERIFICAR')
@@ -136,7 +136,7 @@ router.post('/login', limitador, async (req, res) => {
             email,
         })
     }
-    res.json(sessao(usuario))
+    res.json(sessao(usuario, req))
 })
 
 // Esqueci minha senha: envia um código para o e-mail.
@@ -176,7 +176,7 @@ router.post('/redefinir-senha', limitador, async (req, res) => {
         // Quem recebeu o código provou que é dono do e-mail.
         data: { passwordHash: await bcrypt.hash(password, 10), emailVerificado: true, ...LIMPAR_CODIGO },
     })
-    res.json(sessao(atualizado))
+    res.json(sessao(atualizado, req))
 })
 
 router.get('/eu', exigirLogin, async (req, res) => {

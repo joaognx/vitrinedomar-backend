@@ -5,7 +5,6 @@ import { lerConfig, CAMPOS_CONFIG, CAMPOS_PRIVADOS } from '../lib/config.js'
 import { emailAtivo } from '../lib/email.js'
 import { recursosPagamento } from '../lib/pagamentos.js'
 import { normalizarChave, gerarPixCopiaECola, TIPOS_CHAVE, textoPix } from '../lib/pix.js'
-import { testarInfinitePay } from '../lib/infinitepay.js'
 
 const router = express.Router()
 
@@ -41,13 +40,6 @@ router.get('/pix', exigirAdmin, async (req, res) => {
             valor, txid: String(req.query.txid || 'BALCAO'),
         }),
     })
-})
-
-// Botão "Testar InfinitePay" do painel: mostra a resposta exata da InfinitePay
-router.post('/infinitepay/teste', exigirAdmin, async (req, res) => {
-    const config = await lerConfig()
-    if (!config.infinitePayHandle) return res.status(400).json({ error: 'Cadastre a InfiniteTag e salve antes de testar.' })
-    res.json(await testarInfinitePay(config.infinitePayHandle))
 })
 
 const OPCOES = {
