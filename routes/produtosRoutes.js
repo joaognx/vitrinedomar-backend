@@ -2,14 +2,30 @@ import express from 'express'
 import prisma from '../lib/prisma.js'
 import { exigirAdmin } from '../middleware/auth.js'
 import { gerarSlug, idValido, removerAcentos, TAMANHOS_VALIDOS } from '../lib/util.js'
+import { controlaEstoque, movimentar, tamanhosDoEstoque } from '../lib/estoque.js'
 
 const router = express.Router()
 
-// Garante que produtos antigos (sem images/sizes) tenham sempre os campos preenchidos.
-export function formatarProduto(p) {
+// Garante que produtos antigos (sem images/sizes/estoque) tenham sempre os campos preenchidos.
+// O custo só aparece para a administração.
+export function formatarProduto(p, { admin = false } = {}) {
     if (!p) return p
     const images = Array.isArray(p.images) && p.images.length > 0 ? p.images : (p.image ? [p.image] : [])
-    return { ...p, image: images[0] || p.image || '', images, sizes: Array.isArray(p.sizes) ? p.sizes : [] }
+    const estoque = Array.isArray(p.estoque) ? p.estoque : []
+    const saida = {
+        ...p,
+        image: images[0] || p.image || '',
+        images,
+        sizes: Array.isArray(p.sizes) ? p.sizes : [],
+        estoque,
+        controlaEstoque: estoque.length > 0,
+        ativo: p.ativo !== false,
+    }
+    if (!admin) {
+        delete saida.custo
+        delete saida.estoqueMinimo
+    }
+    return saida
 }
 
 function lerDadosProduto(body, parcial = false) {
@@ -49,6 +65,7 @@ function lerDadosProduto(body, parcial = false) {
         if (invalidos.length) erros.push(`Tamanhos inválidos: ${invalidos.join(', ')}`)
         else dados.sizes = [...new Set(sizes)]
     }
+    if (body.ativo !== undefined) dados.ativo = Boolean(body.ativo)
     if (dados.title) dados.slug = gerarSlug(dados.title)
     return { dados, erros }
 }
@@ -65,6 +82,7 @@ router.get('/', async (req, res) => {
         include: { category: true },
         orderBy: { creationAt: 'desc' },
     })
+    produtos = produtos.filter(p => p.ativo !== false)
 
     if (q) {
         const termo = removerAcentos(q)
@@ -77,7 +95,13 @@ router.get('/', async (req, res) => {
     const n = Number(limit)
     if (Number.isInteger(n) && n > 0) produtos = produtos.slice(0, n)
 
-    res.json(produtos.map(formatarProduto))
+    res.json(produtos.map(p => formatarProduto(p)))
+})
+
+// Lista completa para o painel (inclui ocultos, custo e estoque mínimo).
+router.get('/admin/todos', exigirAdmin, async (req, res) => {
+    const produtos = await prisma.produto.findMany({ include: { category: true }, orderBy: { creationAt: 'desc' } })
+    res.json(produtos.map(p => formatarProduto(p, { admin: true })))
 })
 
 router.get('/slug/:slug', async (req, res) => {
@@ -85,7 +109,7 @@ router.get('/slug/:slug', async (req, res) => {
         where: { slug: req.params.slug },
         include: { category: true },
     })
-    if (!produto) return res.status(404).json({ error: 'Produto não encontrado.' })
+    if (!produto || produto.ativo === false) return res.status(404).json({ error: 'Produto não encontrado.' })
     res.json(formatarProduto(produto))
 })
 
@@ -95,7 +119,7 @@ router.get('/:id', async (req, res) => {
         where: { id: req.params.id },
         include: { category: true },
     })
-    if (!produto) return res.status(404).json({ error: 'Produto não encontrado.' })
+    if (!produto || produto.ativo === false) return res.status(404).json({ error: 'Produto não encontrado.' })
     res.json(formatarProduto(produto))
 })
 
@@ -109,25 +133,53 @@ async function tratarErroEscrita(error, res, acao) {
 router.post('/', exigirAdmin, async (req, res) => {
     const { dados, erros } = lerDadosProduto(req.body)
     if (erros.length) return res.status(400).json({ error: erros.join(' ') })
+    let novo
     try {
-        const novo = await prisma.produto.create({ data: dados, include: { category: true } })
-        res.status(201).json(formatarProduto(novo))
+        novo = await prisma.produto.create({ data: dados, include: { category: true } })
     } catch (error) {
-        tratarErroEscrita(error, res, 'criar')
+        return tratarErroEscrita(error, res, 'criar')
     }
+    // Estoque inicial opcional: { "P": 3, "M": 5 } ou { "": 10 } para tamanho único
+    const inicial = req.body.estoqueInicial
+    if (inicial && typeof inicial === 'object') {
+        for (const size of tamanhosDoEstoque(novo)) {
+            const qtd = Math.max(0, Math.floor(Number(inicial[size]) || 0))
+            await movimentar({
+                produtoId: novo.id, size, delta: qtd, tipo: 'ENTRADA', origem: 'ESTOQUE_INICIAL',
+                motivo: 'Estoque inicial no cadastro', usuarioNome: req.usuario.nome,
+            })
+        }
+        // Garante as linhas zeradas também (produto passa a ter estoque controlado)
+        const atual = await prisma.produto.findUnique({ where: { id: novo.id } })
+        if (!controlaEstoque(atual)) {
+            await prisma.produto.update({ where: { id: novo.id }, data: { estoque: tamanhosDoEstoque(novo).map(size => ({ size, quantidade: 0 })) } })
+        }
+        novo = await prisma.produto.findUnique({ where: { id: novo.id }, include: { category: true } })
+    }
+    res.status(201).json(formatarProduto(novo, { admin: true }))
 })
 
 router.put('/:id', exigirAdmin, async (req, res) => {
     if (!idValido(req.params.id)) return res.status(404).json({ error: 'Produto não encontrado.' })
     const { dados, erros } = lerDadosProduto(req.body, true)
     if (erros.length) return res.status(400).json({ error: erros.join(' ') })
+    // Tamanho novo num produto com estoque controlado entra com quantidade 0
+    if (dados.sizes) {
+        const atual = await prisma.produto.findUnique({ where: { id: req.params.id } })
+        if (atual && controlaEstoque(atual)) {
+            const chaves = dados.sizes.length ? dados.sizes : ['']
+            const estoque = [...atual.estoque]
+            for (const size of chaves) if (!estoque.some(e => e.size === size)) estoque.push({ size, quantidade: 0 })
+            dados.estoque = estoque
+        }
+    }
     try {
         const atualizado = await prisma.produto.update({
             where: { id: req.params.id },
             data: dados,
             include: { category: true },
         })
-        res.json(formatarProduto(atualizado))
+        res.json(formatarProduto(atualizado, { admin: true }))
     } catch (error) {
         tratarErroEscrita(error, res, 'atualizar')
     }

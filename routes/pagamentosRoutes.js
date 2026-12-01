@@ -2,6 +2,7 @@ import express from 'express'
 import prisma from '../lib/prisma.js'
 import { buscarPagamento, statusDoPagamento, mercadoPagoAtivo } from '../lib/mercadopago.js'
 import { idValido, codigoPedido } from '../lib/util.js'
+import { mudarStatus } from '../lib/pedidos.js'
 
 const router = express.Router()
 
@@ -19,9 +20,10 @@ async function sincronizarPagamento(paymentId) {
     const podeAtualizar = ['AGUARDANDO_PAGAMENTO', 'PAGO', 'CANCELADO'].includes(pedido.status)
     if (!podeAtualizar) return pedido
 
-    return prisma.pedido.update({
-        where: { id: pedido.id },
-        data: { status: novoStatus, mpPaymentId: String(pagamento.id) },
+    // Passa pelo mesmo caminho do painel: cancelar devolve as peças ao estoque.
+    return mudarStatus(pedido, novoStatus, {
+        usuarioNome: 'Mercado Pago',
+        extra: { mpPaymentId: String(pagamento.id) },
     })
 }
 
